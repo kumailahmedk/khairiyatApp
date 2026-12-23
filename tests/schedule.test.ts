@@ -1,0 +1,32 @@
+// All four migrations in order, with stand-ins for Supabase's cron, net and vault.
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+test('checks and sender are separate, and the sender waits for its secrets', async () => {
+  const db = new PGlite();
+  await db.exec(`create role anon; create role authenticated; create role service_role; create schema auth; create schema cron; create schema net; create schema vault;
+    create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
+    create function auth.jwt() returns jsonb language sql stable as $$ select null::jsonb $$;
+    create table vault.decrypted_secrets(name text, decrypted_secret text);
+    create table net.calls(url text, headers jsonb);
+    create function net.http_post(url text, headers jsonb, body jsonb) returns bigint language sql as $$ insert into net.calls values (url, headers); select 1::bigint $$;
+    create table cron.job(jobname text primary key, command text);
+    create function cron.schedule(n text, s text, c text) returns bigint language sql as $$ insert into cron.job values (n, c) on conflict (jobname) do update set command = c; select 1::bigint $$;`);
+  for (const f of readdirSync('supabase/migrations').sort())
+    await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8').replace(/create extension[^;]*;/g, ''));
+  const jobs = (await db.query<any>('select * from cron.job order by jobname')).rows;
+  assert.deepEqual(jobs.map((j) => j.command), ['select public.run_checks()', 'select public.kick_push()']);
+
+  const calls = async () => (await db.query<any>('select * from net.calls')).rows;
+  const note = () => db.query(`insert into notifications(phone, title, body, kind) values ('+920000000001','a','b','sos')`);
+  await note(); for (const j of jobs) await db.exec(j.command);
+  assert.equal((await calls()).length, 0);
+  await db.exec(`insert into vault.decrypted_secrets values ('push_url','https://x/push'),('push_secret','s')`);
+  await note();
+  const c = await calls();
+  assert.equal(c.length, 1);
+  assert.equal(c[0].headers['x-push-secret'], 's');
+});

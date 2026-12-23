@@ -5,22 +5,25 @@ Family check-in app: React Native (Expo SDK 58) + Supabase. Pehle Android.
 ## Chalane ka tareeqa
 
 1. **Install:** `npm install`
-2. **Supabase:** supabase.com par project banayein.
-   - Authentication mein **Anonymous sign-ins** on karein (bacha sirf code se jurta hai).
-   - SQL editor mein `supabase/migrations/001_init.sql` chalayein.
-   - `.env.example` ko `.env` naam se copy karein, project ka URL aur publishable/anon key daalein. `service_role` key app mein kabhi na daalein.
-3. **Push bhejne wala function:**
-   - `npx supabase functions deploy push --no-verify-jwt`
-   - `npx supabase secrets set PUSH_SECRET=<lamba random secret>`
-   - `002_schedule.sql` ke upar likhe do secrets save karein (wohi `PUSH_SECRET`), phir woh file chalayein. Is ke baghair late alert, accident countdown ka server backup, aur online SMS **nahi** chalenge.
+2. **Supabase:** supabase.com par free project banayein. Dashboard ke address mein `/project/` ke baad 20 huroof us ka ref hain. Phir:
+
+   ```
+   npm run supabase:setup -- <project-ref>
+   ```
+
+   Yeh login karata hai, anonymous sign-in on karta hai, chaaron SQL files tarteeb se chalata hai, push function aur us ka secret lagata hai, aur `.env` banata hai. Dobara chalana mehfooz hai.
+3. **Keys:** `.env` GitHub par nahi jati. `service_role` / `sb_secret_` key app ya repo mein kabhi na daalein.
 4. **Expo aur Firebase:**
    - `npx eas-cli@latest init`
    - Firebase mein `com.khairiyat.app` Android app banayein. `google-services.json` yahan rakhein aur `app.json` ke `android` mein `"googleServicesFile": "./google-services.json"` likhein.
    - `npx eas-cli@latest credentials` se FCM V1 service account key daalein.
    - `.env` ki dono values `npx eas-cli@latest env:create` se `preview` environment mein bhi daalein.
 5. **APK:** `npx eas-cli@latest build -p android --profile preview`. Expo Go mein yeh app poori nahi chalti.
-6. **SMS ka database hissa:** `003_sms.sql` bhi SQL editor mein chalayein (tarteeb: 001, 003, phir 002).
-7. **Twilio (marzi hai, paid):** `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM` secrets set karein.
+6. **Twilio (marzi hai, paid):** dashboard > Edge Functions > Secrets mein `TWILIO_SID`, `TWILIO_TOKEN`, `TWILIO_FROM` daalein.
+
+### SQL files pehle se chala chuke hain?
+
+Setup "already exists" par rukega. Agar project mein koi asli data nahi to sab se aasan naya project hai. Warna jo files chal chuki hain unhein darj karein, misaal ke taur par 001 aur 003: `npx supabase@3.8.0 migration repair --remote --status applied 001 003`, phir setup dobara chalayein.
 
 ## Emergency SMS: do raaste
 

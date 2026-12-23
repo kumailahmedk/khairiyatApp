@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Sets up a Supabase project for Khairiyat. Safe to run again.
+#   npm run supabase:setup -- <project-ref>
+# The project ref is the 20 letters in the dashboard address: supabase.com/dashboard/project/<ref>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+REF="${1:-}"
+[[ "$REF" =~ ^[a-z]{20}$ ]] || { echo "Project ref chahiye (20 chhote huroof). Misaal: npm run supabase:setup -- abcdefghijklmnopqrst"; exit 1; }
+sb() { npx --yes supabase@3.8.0 "$@"; }
+
+echo "1/6 Login";  sb projects list >/dev/null 2>&1 || sb login
+echo "2/6 Project se jorna"; sb link --project-ref "$REF"
+
+# A new secret each time, given to the database and the function together. Never printed or saved.
+umask 077
+TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
+export PUSH_URL="https://$REF.supabase.co/functions/v1/push"
+PUSH_SECRET="$(openssl rand -hex 32)"; export PUSH_SECRET
+echo "PUSH_SECRET=$PUSH_SECRET" > "$TMP"
+
+echo "3/6 Settings (tabdeeli dekh kar y dabayein)"; sb config push --remote="$REF"
+echo "4/6 Database"
+sb db push --remote="$REF" || { echo; echo "Database step ruk gaya. Agar 'already exists' likha hai to SQL files pehle haath se chal chuki hain: README ka 'Pehle se chala chuke hain' hissa dekhein."; exit 1; }
+echo "5/6 Push function"
+sb secrets set --env-file "$TMP" --remote="$REF"
+sb functions deploy push --use-api --remote="$REF"
+
+echo "6/6 App ki .env file"
+if [ -f .env ]; then echo ".env pehle se hai, usay nahi chhera."
+else
+  # Only a public key may go into the app: publishable, or the older anon key.
+  KEY="$(sb projects api-keys --remote="$REF" --output json 2>/dev/null | node -e '
+    let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s),l=Array.isArray(j)?j:j.keys||j.api_keys||[];
+    const v=k=>String(k.api_key||k.key||""),k=l.find(k=>v(k).startsWith("sb_publishable_"))||l.find(k=>k.name==="anon");process.stdout.write(k?v(k):"")}catch{}})' || true)"
+  if [ -n "$KEY" ]; then printf 'EXPO_PUBLIC_SUPABASE_URL=https://%s.supabase.co\nEXPO_PUBLIC_SUPABASE_KEY=%s\n' "$REF" "$KEY" > .env; echo ".env ban gayi."
+  else echo "Key nahi mili. .env.example ko .env naam se copy karein aur dashboard > API Keys se publishable key daalein."; fi
+fi
+echo; echo "Check: neeche do jobs nazar aani chahiyein"
+sb db query --remote="$REF" --read-only "select jobname, active from cron.job where jobname like 'khairiyat%'"
+echo "Supabase tayyar hai."

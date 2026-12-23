@@ -34,7 +34,8 @@
     "web": "expo start --web",
     "test": "tsx --test tests/*.test.ts",
     "test:kotlin": "sh tests/kotlin.sh",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "supabase:setup": "bash supabase/setup.sh"
   },
   "private": true
 }

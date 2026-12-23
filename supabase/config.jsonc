@@ -1,0 +1,20 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  // Only what Khairiyat needs. "config push" leaves every other project setting alone.
+  "project_id": "khairiyat",
+  "auth": {
+    // A child joins with a code from a parent, without an email address.
+    "enable_anonymous_sign_ins": true
+  },
+  "db": {
+    // Filled in by setup.sh. The database uses these two to call the push function.
+    "vault": {
+      "push_url": "env(PUSH_URL)",
+      "push_secret": "env(PUSH_SECRET)"
+    }
+  },
+  "functions": {
+    // Called by the database, which has no user token. The function checks PUSH_SECRET itself.
+    "push": { "verify_jwt": false }
+  }
+}
