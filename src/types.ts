@@ -1,0 +1,9 @@
+export type Profile = { id: string; family_id: string | null; name: string; role: 'parent' | 'child'; birth_year: number | null; battery: number | null; permissions_ok: boolean; sms_ok?: boolean; last_seen: string };
+export type Controls = { child_id: string; location_on: boolean; crash_level: number; late_alerts: boolean };
+export type Contact = { id: string; child_id: string; name: string; phone: string; sort: number };
+export type Place = { id: string; name: string; lat: number; lng: number; radius: number };
+export type Loc = { id: string; user_id: string; lat: number; lng: number; reason: 'trip' | 'ask' | 'sos'; at: string };
+export type Trip = { id: string; user_id: string; destination: string; started_at: string; eta: string; status: string };
+export type Ev = { id: number; user_id: string; kind: string; detail: string | null; at: string };
+export type Msg = { id: string; from_id: string; to_id: string | null; kind: 'text' | 'ask'; body: string; at: string };
+export type Sos = { id: string; user_id: string; kind: 'manual' | 'crash'; status: 'pending' | 'active' | 'acked' | 'closed'; peak_g: number | null; lat: number | null; lng: number | null; fire_at: string; acked_by: string | null };

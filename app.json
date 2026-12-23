@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Khairiyat",
+    "slug": "khairiyat",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": { "bundleIdentifier": "com.khairiyat.app" },
+    "android": {
+      "package": "com.khairiyat.app",
+      "adaptiveIcon": { "backgroundColor": "#00707A", "foregroundImage": "./assets/android-icon-foreground.png" },
+      "allowBackup": false,
+      "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]
+    },
+    "plugins": [
+      ["expo-location", { "isAndroidBackgroundLocationEnabled": true, "isAndroidForegroundServiceEnabled": true }],
+      ["expo-notifications", { "color": "#D3175C" }],
+      "expo-background-task",
+      "./plugins/withMonitoringFlag.js"
+    ]
+  }
+}
