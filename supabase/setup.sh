@@ -20,7 +20,16 @@ echo "PUSH_SECRET=$PUSH_SECRET" > "$TMP"
 
 echo "3/6 Settings (tabdeeli dekh kar y dabayein)"; sb config push --remote="$REF"
 echo "4/6 Database"
-sb db push --remote="$REF" || { echo; echo "Database step ruk gaya. Agar 'already exists' likha hai to SQL files pehle haath se chal chuki hain: README ka 'Pehle se chala chuke hain' hissa dekhein."; exit 1; }
+# Files already run by hand are only marked as done, never run twice.
+FOUND="$(sb db query --remote="$REF" --read-only --file supabase/already_run.sql 2>&1)" || { echo "$FOUND"; exit 1; }
+RAN="$(printf '%s' "$FOUND" | grep -oE 'RAN:[0-9 ]*:END' | head -1 | sed -E 's/^RAN://; s/:END$//')" || { echo "$FOUND"; echo "Database ki halat samajh nahi aayi."; exit 1; }
+case "$RAN" in *999*) echo "SQL files pehle adhoori chali hain. Yahan ruk raha hoon, kuch nahi badla. Yeh lines Claude ko dikhayein: RAN=$RAN"; exit 1;; esac
+if [ -n "$RAN" ]; then
+  echo "Pehle se chal chuki hain: $RAN. Inhein darj kar raha hoon."
+  # shellcheck disable=SC2086
+  sb migration repair --remote="$REF" --status applied $RAN
+fi
+sb db push --remote="$REF" --include-all
 echo "5/6 Push function"
 sb secrets set --env-file "$TMP" --remote="$REF"
 sb functions deploy push --use-api --remote="$REF"

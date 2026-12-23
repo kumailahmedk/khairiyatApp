@@ -23,7 +23,7 @@ Family check-in app: React Native (Expo SDK 58) + Supabase. Pehle Android.
 
 ### SQL files pehle se chala chuke hain?
 
-Setup "already exists" par rukega. Agar project mein koi asli data nahi to sab se aasan naya project hai. Warna jo files chal chuki hain unhein darj karein, misaal ke taur par 001 aur 003: `npx supabase@3.8.0 migration repair --remote --status applied 001 003`, phir setup dobara chalayein.
+Setup khud pehchan leta hai aur unhein dobara nahi chalata. Adhoori chali hon to ruk jata hai.
 
 ## Emergency SMS: do raaste
 
