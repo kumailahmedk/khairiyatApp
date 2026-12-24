@@ -52,3 +52,10 @@ supabase/.temp/
 supabase/.branches/
 .gradle/
 local.properties
+
+# Firebase. The admin key is a real secret: never commit it.
+google-services.json
+*firebase-adminsdk*.json
+*service-account*.json
+*.apk
+*.ipa

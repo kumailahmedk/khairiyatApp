@@ -17,16 +17,16 @@ const write = (q: Call[]) => AsyncStorage.setItem(KEY, JSON.stringify(q));
 /** An error with a code came from the server: retrying the same call will not help. */
 const isRefusal = (e: unknown) => { const c = (e as { code?: string })?.code; return typeof c === 'string' && /^(42|22|23|P0)/.test(c); };
 
-/** Returns true when everything in the queue has reached the server. */
+/** Returns true only when the server accepted everything in the queue. */
 export function flush(): Promise<boolean> {
   return serial(async () => {
-    let q = await read();
+    let q = await read(), accepted = true;
     while (q.length) {
-      try { await rpc(q[0].fn, q[0].args); } catch (e) { if (!isRefusal(e)) return false; console.warn('refused', q[0].fn, e); }
+      try { await rpc(q[0].fn, q[0].args); } catch (e) { if (!isRefusal(e)) return false; accepted = false; console.warn('refused', q[0].fn, e); }
       q = q.slice(1);
       await write(q);
     }
-    return true;
+    return accepted;
   });
 }
 export async function send(fn: string, args: Record<string, unknown> = {}): Promise<boolean> {

@@ -16,7 +16,7 @@ async function as(uid: string, sql: string, args: unknown[] = [], anon = false) 
   });
 }
 const one = async (sql: string, a: unknown[] = []) => (await db.query<any>(sql, a)).rows[0];
-const denied = (p: Promise<unknown>) => assert.rejects(p, /parents only|permission denied|under 18|invalid|not in your family|children only|parent account/);
+const denied = (p: Promise<unknown>) => assert.rejects(p, /parents only|permission denied|under 18|invalid|not in your family|children only|parent account|check constraint/);
 const checks = () => db.query('select run_checks()');
 const invite = async (role: string) => (await as(MOM, `select create_invite($1) c`, [role]))[0].c;
 
@@ -28,7 +28,7 @@ before(async () => {
     grant usage on schema auth, public to anon, authenticated, service_role;
     alter default privileges in schema public grant all on tables to anon, authenticated;
     alter default privileges in schema public grant execute on functions to anon, authenticated;`);
-  for (const f of ['001_init', '003_sms']) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
+  for (const f of ['001_init', '003_sms', '005_background', '006_languages', '007_phone_can_detect', '008_location_any_time', '009_back_by', '011_watchers', '012_ask_when_back', '013_whatsapp']) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
   for (const u of [MOM, KID, SIS, STRANGER, DAD]) await db.query('insert into auth.users values ($1)', [u]);
   await as(MOM, `select create_family('Ghar','Ammi')`);
   await as(STRANGER, `select create_family('X','Stranger')`);
@@ -105,7 +105,7 @@ test('late trip and arrival', async () => {
 
 test('crash: cancel is silent; no answer fires from the server, then contacts one by one until a parent answers', async () => {
   await as(MOM, `select set_contacts($1,$2)`, [KID, JSON.stringify([{ name: 'Chacha', phone: '+920000000001' }, { name: 'Khala', phone: '+920000000002' }])]);
-  const sms = async () => (await one(`select count(*)::int n from notifications where phone is not null`)).n;
+  const sms = async () => (await one(`select count(*)::int n from notifications where phone is not null and kind<>'whatsapp'`)).n;
   await as(KID, `select sos_start($1,'crash',15,24.8,67,5.1)`, [id(400)]);
   await as(KID, 'select sos_cancel($1)', [id(400)]);
   await checks();
@@ -125,7 +125,7 @@ test('crash: cancel is silent; no answer fires from the server, then contacts on
 });
 
 test('SMS: SIM first, Twilio only when the phone does not send', async () => {
-  const twilio = async () => (await one(`select count(*)::int n from notifications where phone is not null`)).n;
+  const twilio = async () => (await one(`select count(*)::int n from notifications where phone is not null and kind<>'whatsapp'`)).n;
   const start = await twilio();
   await as(KID, 'select set_sms_ok(true)');
   await as(KID, `select sos_start($1,'manual',0,24.8,67)`, [id(500)]);
@@ -154,6 +154,136 @@ test('SMS: contacts already texted without internet are not texted again', async
   await checks();
   assert.equal(await jobs(id(501)), 0);
   await as(KID, 'select sos_cancel($1)', [id(501)]);
+});
+
+test('background setting is parent-only, and an SOS follows the phone', async () => {
+  await denied(as(KID, 'select set_crash_always($1,true)', [KID]));
+  await as(MOM, 'select set_crash_always($1,true)', [KID]);
+  assert.equal((await as(KID, 'select crash_always c from controls'))[0].c, true);
+  await as(KID, `select sos_start($1,'manual',0,1,1)`, [id(600)]);
+  await as(KID, 'select add_locations($1)', [JSON.stringify([{ id: id(601), lat: 24.9, lng: 67.1, accuracy: 5, reason: 'sos', at: new Date().toISOString() }])]);
+  assert.equal((await one('select lat from sos where id=$1', [id(600)])).lat, 24.9);
+  await as(KID, 'select sos_cancel($1)', [id(600)]);
+});
+
+test('each person gets alerts in their own language', async () => {
+  await as(MOM, `select set_lang('ur')`); await as(DAD, `select set_lang('ro')`); await as(SIS, `select set_lang('en')`);
+  await denied(as(KID, `select set_lang('xx')`));
+  await denied(as(KID, `select tell($1,array['a','b','c'],array['a','b','c'],'chat')`, [MOM]));
+  await db.query('delete from notifications');
+  await as(KID, `select start_trip($1,'School',20)`, [id(700)]); await as(KID, 'select end_trip()');
+  await as(KID, `select sos_start($1,'manual',0,24.8,67)`, [id(701)]);
+  await as(KID, 'select set_sms_ok(false)'); await checks();
+  const of = async (u: string) => (await db.query<any>('select title from notifications where user_id=$1 order by id', [u])).rows.map((r) => r.title);
+  assert.deepEqual(await of(MOM), ['Ali راستے میں ہے', 'Ali پہنچ گیا', 'Ali کو مدد چاہیے!']);
+  assert.deepEqual(await of(DAD), ['Ali raste mein hai', 'Ali pohanch gaya', 'Ali ko madad chahiye!']);
+  assert.match((await one(`select body from notifications where phone is not null and kind<>'whatsapp'`)).body, /^Ali کو مدد چاہیے! https:\/\/maps\.google\.com\/\?q=24\.8,67 15, 1122$/);
+  await as(KID, 'select sos_cancel($1)', [id(701)]);
+  assert.equal((await one(`select count(*)::int n from notifications where title is null or body is null`)).n, 0);
+});
+
+test('several children: each has a latest location, and locate is parent-only', async () => {
+  await db.query('delete from locations');
+  const at = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+  const loc = (n: number, lat: number, m: number) => ({ id: id(n), lat, lng: 67, accuracy: 30, reason: 'always', at: at(m) });
+  await as(KID, 'select add_locations($1)', [JSON.stringify([loc(800, 24.1, 10), loc(801, 24.2, 1), loc(802, 24.3, 5)])]);
+  await as(SIS, 'select add_locations($1)', [JSON.stringify([loc(803, 25, 20)])]);
+  const seen = async (u: string) => (await as(u, 'select lat from latest_locations() order by lat')).map((r) => r.lat);
+  assert.deepEqual([await seen(MOM), await seen(KID), await seen(STRANGER)], [[24.2, 25], [24.2], []]);
+  assert.ok((await as(MOM, 'select distinct user_id from latest_events()')).length >= 2);
+  assert.equal((await as(STRANGER, 'select * from latest_events() where user_id=$1', [KID])).length, 0);
+  assert.equal((await as(MOM, 'select locate($1) x', [KID]))[0].x, true);
+  assert.equal((await as(DAD, 'select locate($1) x', [KID]))[0].x, false);
+  await denied(as(SIS, 'select locate($1)', [KID]));
+  await denied(as(KID, 'select set_location_always($1,false)', [KID]));
+  await as(MOM, 'select set_location_always($1,false)', [KID]);
+  assert.equal((await as(KID, 'select location_always x from controls'))[0].x, false);
+});
+
+test('time to be back: told once when late, ends by itself at home', async () => {
+  const n = async (k: string) => (await one(`select count(*)::int n from events where kind=$1 and user_id=$2`, [k, KID])).n;
+  const st = async (i: number) => (await one('select status s from outings where id=$1', [id(i)])).s;
+  await db.query('delete from notifications');
+  await as(KID, `select go_out($1,'Dost',20,150)`, [id(900)]); await as(KID, `select go_out($1,'Dost',20,150)`, [id(900)]);
+  const got = (await db.query<any>(`select user_id, title, body from notifications order by id`)).rows;
+  assert.equal(got.length, 2);
+  assert.equal(got.find((r) => r.user_id === DAD).body, 'Wapsi 2 ghante 30 minute mein');
+  assert.equal((await as(MOM, 'select * from outings')).length, 1);
+  assert.equal((await as(SIS, 'select * from outings')).length, 0);
+  await denied(as(KID, `update outings set back_at=now()+interval '9 hours'`));
+  await denied(as(KID, 'select check_outings()'));
+  await db.query('select check_outings()'); assert.equal(await n('not_back'), 0);
+  await db.query(`update outings set back_at=now()-interval '6 minutes'`);
+  await db.query('select check_outings()'); await db.query('select check_outings()');
+  assert.equal(await n('not_back'), 1);
+  await as(KID, 'select outing_more(30)');
+  await db.query('select check_outings()'); assert.equal(await n('not_back'), 1);
+  // arriving at the friend's does not end it, arriving home does
+  await as(KID, 'select end_trip()'); assert.equal(await st(900), 'out');
+  await as(KID, `select start_trip($1,'Ghar',30)`, [id(901)]); await as(KID, 'select end_trip()'); assert.equal(await st(900), 'back');
+  await as(KID, `select go_out($1,'Homework club',20,60)`, [id(902)]); await as(KID, 'select end_trip()'); assert.equal(await st(902), 'out');
+  await as(KID, 'select outing_back()'); assert.equal(await st(902), 'back');
+});
+
+test('a parent can let a sibling watch, and only watch', async () => {
+  const locs = async (u: string) => (await as(u, 'select * from locations where user_id=$1', [KID])).length;
+  assert.equal(await locs(SIS), 0);
+  await denied(as(SIS, 'select set_watchers($1,$2)', [KID, [SIS]]));
+  await denied(as(KID, 'select set_watchers($1,$2)', [SIS, [KID]]));
+  await denied(as(MOM, 'select set_watchers($1,$2)', [KID, [STRANGER]]));
+  await as(MOM, 'select set_watchers($1,$2)', [KID, [SIS]]);
+  assert.ok((await locs(SIS)) > 0);
+  assert.equal((await as(KID, 'select * from locations where user_id=$1', [SIS])).length, 0); // one way only
+  assert.equal((await as(SIS, 'select * from contacts')).length, 0);
+  await denied(as(SIS, 'select set_controls($1,false,0,false)', [KID]));
+  await denied(as(SIS, 'select set_crash_always($1,true)', [KID]));
+  await db.query(`update controls set locate_at=null`);
+  assert.equal((await as(SIS, 'select locate($1) x', [KID]))[0].x, true);
+
+  await db.query('delete from notifications');
+  await as(KID, `select sos_start($1,'manual',0)`, [id(950)]);
+  assert.ok(await one('select 1 from notifications where user_id=$1 and urgent', [SIS]));
+  await denied(as(SIS, 'select sos_ack($1)', [id(950)])); // would stop the SMS
+  // a grown-up relative joins as helper, sees nothing until chosen, and may answer
+  const AUNT = id(9); await db.query('insert into auth.users values ($1)', [AUNT]);
+  await as(AUNT, `select join_family($1,'Khala')`, [await invite('helper')]);
+  assert.equal(await locs(AUNT), 0);
+  await denied(as(AUNT, `select create_invite('child')`));
+  await as(AUNT, 'select sos_ack($1)', [id(950)]);
+  assert.equal((await one('select status s from sos where id=$1', [id(950)])).s, 'active');
+  await as(MOM, 'select set_watchers($1,$2)', [KID, [AUNT]]);
+  assert.equal(await locs(SIS), 0);
+  await as(AUNT, 'select sos_ack($1)', [id(950)]);
+  assert.equal((await one('select status s from sos where id=$1', [id(950)])).s, 'acked');
+  await as(KID, 'select sos_cancel($1)', [id(950)]);
+  await as(MOM, 'select remove_helper($1)', [AUNT]);
+  assert.equal(await locs(AUNT), 0);
+});
+
+test('parent asks when; the answer sets the timer', async () => {
+  await db.query(`update outings set status='ended'`); await db.query('delete from notifications');
+  assert.equal((await as(MOM, 'select ask_back($1) a', [KID]))[0].a, true);
+  assert.equal((await as(DAD, 'select ask_back($1) a', [KID]))[0].a, false);
+  await denied(as(SIS, 'select ask_back($1)', [KID]));
+  for (let i = 0; i < 2; i++) await as(KID, `select set_back($1,'Bahar',60,$2,'1 ghanta')`, [id(970), MOM]);
+  assert.equal((await as(MOM, `select * from messages where body='1 ghanta'`)).length, 1);
+  await as(KID, `select set_back($1,'Bahar',120)`, [id(971)]);
+  const o = (await db.query<any>(`select *, back_at > now() + interval '119 minutes' as two from outings where user_id=$1 and status='out'`, [KID])).rows;
+  assert.equal(o.length, 1); assert.equal(o[0].two, true);
+  await db.query(`update outings set back_at=now()-interval '6 minutes' where status='out'`);
+  await db.query('delete from notifications'); await db.query('select check_outings()');
+  const who = (await db.query<any>('select user_id from notifications')).rows.map((x) => x.user_id).sort();
+  assert.deepEqual(who, [MOM, KID, DAD]); // both sides
+  await as(KID, 'select outing_back()');
+});
+
+test('each emergency contact gets WhatsApp too, also when the SIM works', async () => {
+  await db.query('delete from notifications'); await as(KID, 'select set_sms_ok(true)');
+  await as(KID, `select sos_start($1,'manual',0,24.8,67)`, [id(980)]);
+  await checks();
+  const w = (await db.query<any>(`select phone, body from notifications where kind='whatsapp'`)).rows;
+  assert.equal(w.length, 1); assert.equal(w[0].phone, '+920000000001'); assert.match(w[0].body, /maps\.google/);
+  await as(KID, 'select sos_cancel($1)', [id(980)]);
 });
 
 test('removed app or revoked permission is reported once', async () => {

@@ -16,3 +16,9 @@ android {
     abortOnError false
   }
 }
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  // Same version as expo-location.
+  implementation 'com.google.android.gms:play-services-location:21.0.1'
+}

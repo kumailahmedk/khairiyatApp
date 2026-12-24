@@ -1,4 +1,4 @@
-// Sends queued notifications: Expo push to phones, SMS (Twilio) to emergency contacts.
+// Sends queued notifications: Expo push to phones, WhatsApp and SMS (Twilio) to emergency contacts.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
@@ -7,8 +7,8 @@ type Row = { id: number; token: string | null; phone: string | null; title: stri
 
 async function sendPush(rows: Row[]): Promise<number[]> {
   const messages = rows.flatMap((r) => {
-    // Tells the child's phone to send a waiting SMS from its SIM. Nothing is shown.
-    if (r.kind === 'sms') return [{ to: r.token, priority: 'high', data: { kind: 'sms' }, _contentAvailable: true }];
+    // Only wakes the child's phone, to send a waiting SMS from its SIM or its location. Nothing is shown.
+    if (r.kind === 'sms' || r.kind === 'locate') return [{ to: r.token, priority: 'high', data: { kind: r.kind }, _contentAvailable: true }];
     const base = { to: r.token, priority: r.urgent ? 'high' : 'normal', data: { kind: r.kind } };
     const shown = { ...base, title: r.title, body: r.body, sound: 'default', channelId: r.urgent ? 'urgent' : 'normal' };
     // The second, data-only message wakes the child's app so it can answer with a location.
@@ -34,13 +34,29 @@ async function sendSms(r: Row): Promise<boolean> {
   return res.ok;
 }
 
+// WhatsApp lets a business write first only with an approved template. Ours has one variable: the alert text.
+async function sendWhatsApp(r: Row): Promise<boolean> {
+  const res = await fetch(`https://graph.facebook.com/${env('WHATSAPP_VERSION') || 'v26.0'}/${env('WHATSAPP_PHONE_ID')}/messages`, {
+    method: 'POST', headers: { Authorization: `Bearer ${env('WHATSAPP_TOKEN')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp', to: r.phone!.replace('+', ''), type: 'template',
+      template: { name: env('WHATSAPP_TEMPLATE') || 'emergency_alert', language: { code: env('WHATSAPP_LANG') || 'en' },
+        components: [{ type: 'body', parameters: [{ type: 'text', text: r.body.replace(/\s+/g, ' ') }] }] },
+    }),
+  });
+  if (!res.ok) console.error('WhatsApp failed', r.id, res.status, (await res.text()).slice(0, 300));
+  return res.ok;
+}
+
 Deno.serve(async (req) => {
   if (!env('PUSH_SECRET') || req.headers.get('x-push-secret') !== env('PUSH_SECRET')) return new Response('no', { status: 401 });
   const { data, error } = await db.rpc('claim_notifications');
   if (error) return new Response(error.message, { status: 500 });
   const rows = (data ?? []) as Row[];
-  const push = rows.filter((r) => r.token), sms = rows.filter((r) => r.phone);
+  const push = rows.filter((r) => r.token), sms = rows.filter((r) => r.phone && r.kind !== 'whatsapp');
+  const wa = env('WHATSAPP_TOKEN') ? rows.filter((r) => r.kind === 'whatsapp') : [];
   const failed = push.length ? await sendPush(push).catch(() => push.map((r) => r.id)) : [];
+  await Promise.all(wa.map(async (r) => { if (!(await sendWhatsApp(r).catch(() => false))) failed.push(r.id); }));
   for (const r of sms) if (!(await sendSms(r).catch(() => false))) failed.push(r.id);
   if (failed.length) await db.rpc('retry_notifications', { p_ids: failed });
   return Response.json({ sent: rows.length - failed.length, failed: failed.length });

@@ -7,16 +7,18 @@ import { randomUUID } from 'expo-crypto';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
-import crash, { simSms } from '../modules/crash-detector';
-import { languageReady, tr } from './i18n';
+import Constants from 'expo-constants';
+import { AppRegistry, AppState, Platform } from 'react-native';
+import crash, { type NativeAlarm, simSms } from '../modules/crash-detector';
+import { getLang, languageReady, type Lang, tr } from './i18n';
 import { flush, send } from './outbox';
-import { trackingPlan, type Gps } from './policy';
+import { gpsPlan, type Gps } from './policy';
+import { childTimers } from './remind';
 import { rows, rpc, supabase } from './supabase';
-import type { Contact, Controls, Msg, Place, Profile, Sos, Trip } from './types';
+import type { Contact, Controls, Msg, Outing, Place, Profile, Sos, Trip } from './types';
 
 const TRIP = 'trip-location', FENCE = 'places', BEAT = 'heartbeat', PUSH = 'push';
-type Cache = { controls: Controls; trip: boolean; sos: boolean; lastAsk?: string; contacts?: string[]; name?: string };
+type Cache = { controls: Controls; trip: boolean; sos: boolean; lastAsk?: string; lastLocate?: string; contacts?: string[]; name?: string; smsLang?: Lang };
 const getCache = async (): Promise<Cache | null> => { try { return JSON.parse((await AsyncStorage.getItem('state')) ?? 'null'); } catch { return null; } };
 const setCache = (c: Cache) => AsyncStorage.setItem('state', JSON.stringify(c));
 
@@ -26,9 +28,11 @@ const accuracy = { low: Location.Accuracy.Low, balanced: Location.Accuracy.Balan
 TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TRIP, async ({ data, error }) => {
   if (error || !data?.locations?.length) return;
   const c = await getCache();
-  await send('add_locations', { p_list: data.locations.map((l) => point(l, c?.sos ? 'sos' : 'trip')) });
+  await send('add_locations', { p_list: data.locations.map((l) => point(l, c?.sos ? 'sos' : c?.trip === false ? 'always' : 'trip')) });
   if (c?.sos) await sendWaitingSms(); // works even if the push does not arrive
-  await applyPlan(); // the battery may have crossed a limit; also restarts crash detection after a restart
+  // Between trips, use the same wake-up to pick up questions and settings. This works without push.
+  if (c && !c.sos && !c.trip) await sync().catch((e) => console.warn('sync', e));
+  else await applyPlan(); // the battery may have crossed a limit
 });
 TaskManager.defineTask<{ eventType: Location.GeofencingEventType; region: Location.LocationRegion }>(FENCE, async ({ data, error }) => {
   if (error || !data?.region.identifier) return;
@@ -60,9 +64,8 @@ export async function permissionsOk(): Promise<boolean> {
 }
 
 const gpsKey = (g: Gps | null) => (g ? JSON.stringify(g) : '');
-let crashLevel = 0;
 let planning: Promise<void> = Promise.resolve();
-/** Turns GPS and the motion sensor on only when a trip or SOS needs them. */
+/** Turns GPS on only as much as needed now, and hands the parent's settings to the accident service. */
 export function applyPlan(): Promise<void> {
   planning = planning.then(doPlan, doPlan).catch((e) => console.warn('plan', e));
   return planning;
@@ -70,28 +73,25 @@ export function applyPlan(): Promise<void> {
 async function doPlan() {
   const c = await getCache();
   const [level, state] = await Promise.all([Battery.getBatteryLevelAsync(), Battery.getBatteryStateAsync()]);
-  const plan = trackingPlan({
-    trip: !!c?.trip, sos: !!c?.sos, locationOn: !!c?.controls.location_on, crashLevel: c?.controls.crash_level ?? 0,
+  await languageReady;
+  // The service keeps these on the phone and works without this code from here on.
+  crash?.configure(c?.controls.crash_level ?? 0, !!c?.controls.crash_always, !!c?.trip, c?.name ?? '', c?.contacts ?? [], getLang(), c?.smsLang ?? 'en');
+  const plan = gpsPlan({
+    trip: !!c?.trip, sos: !!c?.sos, locationOn: !!c?.controls.location_on, always: c?.controls.location_always !== false,
     battery: level < 0 ? 100 : Math.round(level * 100), charging: state === Battery.BatteryState.CHARGING || state === Battery.BatteryState.FULL,
   });
-  const allowed = await permissionsOk();
-  const gps = allowed ? plan.gps : null, wantCrash = allowed ? plan.crash : 0;
+  const gps = (await permissionsOk()) ? plan : null;
   const running = await Location.hasStartedLocationUpdatesAsync(TRIP);
   if (!gps && running) await Location.stopLocationUpdatesAsync(TRIP);
   if (gps && (!running || (await AsyncStorage.getItem('gps')) !== gpsKey(gps))) {
-    await languageReady;
     await Location.startLocationUpdatesAsync(TRIP, {
       accuracy: accuracy[gps.accuracy], timeInterval: gps.everySec * 1000, distanceInterval: gps.meters,
       deferredUpdatesInterval: gps.batchSec * 1000, pausesUpdatesAutomatically: false, showsBackgroundLocationIndicator: true,
       // Always visible to the child while location is being shared.
-      foregroundService: { notificationTitle: tr('Khairiyat chal raha hai', 'خیریت چل رہا ہے'), notificationBody: tr('Aap ki location ghar walon ko dikh rahi hai', 'آپ کی لوکیشن گھر والوں کو دکھ رہی ہے'), notificationColor: '#00707A', killServiceOnDestroy: false },
+      foregroundService: { notificationTitle: tr('Khairiyat is on', 'خیریت چل رہا ہے', 'Khairiyat chal raha hai'), notificationBody: tr('Your family can see your location', 'آپ کی لوکیشن گھر والوں کو دکھ رہی ہے', 'Aap ki location ghar walon ko dikh rahi hai'), notificationColor: '#0E7A5A', killServiceOnDestroy: false },
     });
   }
   await AsyncStorage.setItem('gps', gpsKey(gps));
-  if (wantCrash !== crashLevel) {
-    if (wantCrash) crash?.start(wantCrash); else crash?.stop();
-    crashLevel = wantCrash;
-  }
 }
 
 async function setFences(places: Place[], on: boolean) {
@@ -107,7 +107,7 @@ async function answerAsk() {
   const l = (await Location.getLastKnownPositionAsync({ maxAge: 60_000, requiredAccuracy: 150 })) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
   await send('add_locations', { p_list: [point(l, 'ask')] });
   await languageReady;
-  await Notifications.scheduleNotificationAsync({ content: { title: 'Khairiyat', body: tr('Aap ki location ghar walon ko bhej di gayi', 'آپ کی لوکیشن گھر والوں کو بھیج دی گئی') }, trigger: null });
+  await Notifications.scheduleNotificationAsync({ content: { title: 'Khairiyat', body: tr('Your location was sent to your family', 'آپ کی لوکیشن گھر والوں کو بھیج دی گئی', 'Aap ki location ghar walon ko bhej di gayi') }, trigger: null });
 }
 
 /** Fetches the parent's settings and makes this phone follow them. */
@@ -120,43 +120,65 @@ export async function sync(): Promise<void> {
   if (!me || me.role !== 'child') return;
   if (!me.family_id) return stopAll();
   await sendWaitingSms();
-  const [controls, trips, sos, places, asks, contacts] = await Promise.all([
+  const [controls, trips, sos, places, asks, contacts, parents, outings] = await Promise.all([
     rows<Controls>(supabase.from('controls').select('*').eq('child_id', uid)),
     rows<Trip>(supabase.from('trips').select('*').eq('user_id', uid).eq('status', 'active')),
     rows<Sos>(supabase.from('sos').select('*').eq('user_id', uid).in('status', ['active', 'acked'])),
     rows<Place>(supabase.from('places').select('*')),
     rows<Msg>(supabase.from('messages').select('*').eq('to_id', uid).eq('kind', 'ask').gt('at', new Date(Date.now() - 600_000).toISOString()).order('at', { ascending: false }).limit(1)),
     rows<Contact>(supabase.from('contacts').select('*').eq('child_id', uid).order('sort')),
+    rows<Profile>(supabase.from('profiles').select('*').eq('role', 'parent').order('created_at').limit(1)),
+    rows<Outing>(supabase.from('outings').select('*').eq('user_id', uid).eq('status', 'out')),
   ]);
+  await languageReady;
+  await childTimers(outings[0], trips[0]);
   if (!controls[0]) return;
   const old = await getCache();
-  const ask = asks[0]?.id, fresh = !!ask && ask !== old?.lastAsk;
-  await setCache({ controls: controls[0], trip: trips.length > 0, sos: sos.length > 0, lastAsk: ask ?? old?.lastAsk, contacts: contacts.map((c) => c.phone), name: me.name });
+  const ask = asks[0]?.id, asked = !!ask && ask !== old?.lastAsk;
+  const locate = controls[0].locate_at ?? undefined;
+  const fresh = (asked && asks[0].body !== 'back') || (!!locate && locate !== old?.lastLocate && Date.now() - Date.parse(locate) < 600_000);
+  await setCache({ controls: controls[0], trip: trips.length > 0, sos: sos.length > 0, lastAsk: ask ?? old?.lastAsk, lastLocate: locate ?? old?.lastLocate, contacts: contacts.map((c) => c.phone), name: me.name, smsLang: parents[0]?.lang });
   const ok = await permissionsOk();
+  // Told to the parent first, so a later problem on this phone cannot hide it.
+  await supabase.rpc('set_sms_ok', { p_ok: smsReady() });
+  const st = crashStatus();
+  await supabase.rpc('set_crash_ok', { p_ok: !!st && ok && (st.rides || !!controls[0].crash_always) });
   await applyPlan();
   if (ok) {
-    await setFences(places, controls[0].location_on);
+    await setFences(places, controls[0].location_on).catch((e) => console.warn('places', e));
     if (fresh && controls[0].location_on) await answerAsk().catch((e) => console.warn('ask', e));
   }
-  await supabase.rpc('set_sms_ok', { p_ok: smsReady() });
+  // Without push set up, the question itself would not reach a closed app.
+  if (asked && !Constants.expoConfig?.extra?.eas?.projectId && AppState.currentState !== 'active')
+    await Notifications.scheduleNotificationAsync({ content: { title: 'Khairiyat', body: asks[0]?.body === 'back' ? tr('When will you be back?', 'کب واپس آؤ گے؟', 'Kab wapas aaoge?') : tr('Where are you?', 'بیٹا، کہاں ہو؟', 'Beta, kahan ho?'), sound: true }, trigger: Platform.OS === 'android' ? { channelId: 'urgent' } : null });
   const level = await Battery.getBatteryLevelAsync();
   await supabase.rpc('heartbeat', { p_battery: level < 0 ? null : Math.round(level * 100), p_permissions_ok: ok });
 }
 
 async function stopAll() {
+  await childTimers();
   await AsyncStorage.multiRemove(['state', 'fences', 'gps']);
   await applyPlan();
   if (await Location.hasStartedGeofencingAsync(FENCE)) await Location.stopGeofencingAsync(FENCE);
 }
 
-export async function registerBackground(role: 'parent' | 'child') {
+// Without this, Android hides notifications while the app is open. The data-only wake-up messages stay silent.
+Notifications.setNotificationHandler({
+  handleNotification: async (n) => {
+    const show = Boolean(n.request.content.title);
+    return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+  },
+});
+
+export async function registerBackground(role: Profile['role']) {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('normal', { name: 'Khairiyat', importance: Notifications.AndroidImportance.DEFAULT });
     await Notifications.setNotificationChannelAsync('urgent', { name: 'Emergency', importance: Notifications.AndroidImportance.MAX, vibrationPattern: [0, 500, 250, 500], bypassDnd: true });
   }
   if (role === 'child') {
-    await Notifications.registerTaskAsync(PUSH);
-    await BackgroundTask.registerTaskAsync(BEAT, { minimumInterval: 30 });
+    // Not available on an iPhone without push. The rest must still start.
+    await Notifications.registerTaskAsync(PUSH).catch((e) => console.warn('push task', e));
+    await BackgroundTask.registerTaskAsync(BEAT, { minimumInterval: 30 }).catch((e) => console.warn('heartbeat', e));
     await sync();
   }
 }
@@ -181,40 +203,66 @@ async function textEveryone(a: Alarm): Promise<number> {
   const c = await getCache();
   if (!simSms?.ready() || !c?.contacts?.length) return 0;
   const l = await Location.getLastKnownPositionAsync().catch(() => null);
-  const body = (a.kind === 'crash' ? `Shayad ${c.name} ka accident hua hai.` : `${c.name} ko madad chahiye.`)
-    + (l ? ` https://maps.google.com/?q=${l.coords.latitude.toFixed(5)},${l.coords.longitude.toFixed(5)}` : '') + ' Police 15, Rescue 1122';
+  const link = l ? ` https://maps.google.com/?q=${l.coords.latitude.toFixed(5)},${l.coords.longitude.toFixed(5)}` : '';
+  // The contacts are the parents' people, so the SMS uses the parent's language.
+  const body = { en: `${c.name} needs help.${link} Police 15, Rescue 1122`, ur: `${c.name} کو مدد چاہیے۔${link} پولیس 15، ریسکیو 1122`, ro: `${c.name} ko madad chahiye.${link} Police 15, Rescue 1122` }[c.smsLang ?? 'en'];
   const done: string[] = [];
   for (const phone of c.contacts) if (await simSms.send(phone, body).catch(() => false)) done.push(phone);
   if (done.length) await send('sos_sms_sent', { p_id: a.id, p_phones: done });
   return done.length;
 }
 export type Fired = { online: boolean; texted: number };
-export async function fireAlarm(): Promise<Fired | null> {
-  const a = alarm;
-  if (!a) return null;
-  crash?.answered();
-  setAlarm(null);
-  const online = await send('sos_fire', { p_id: a.id });
-  const texted = online ? 0 : await textEveryone(a);
+let fired: Fired | null = null;
+const setFired = (f: Fired | null) => { fired = f; alarmSubs.forEach((x) => x()); };
+export const firedStore = { get: () => fired, sub: alarmStore.sub, clear: () => setFired(null) };
+
+async function sosMode() {
   const c = await getCache();
   if (c) { await setCache({ ...c, sos: true }); await applyPlan(); }
-  return { online, texted };
+}
+export async function fireAlarm(): Promise<void> {
+  const a = alarm;
+  if (!a) return;
+  if (a.kind === 'crash') { crash?.fireNow(); return; } // the service counts, and texts if the server is not reached
+  setAlarm(null);
+  const online = await send('sos_fire', { p_id: a.id });
+  setFired({ online, texted: online ? 0 : await textEveryone(a) });
+  await sosMode();
 }
 export async function cancelAlarm() {
   const a = alarm;
   if (!a) return;
-  crash?.answered();
+  if (a.kind === 'crash') { crash?.answer(); setAlarm(null); return; }
   setAlarm(null);
-  await Notifications.dismissAllNotificationsAsync();
   await send('sos_cancel', { p_id: a.id });
 }
+/** The app was opened during the question: show it. */
+export function showNativeAlarm() {
+  const a: NativeAlarm | null | undefined = crash?.current();
+  if (a && !alarm) setAlarm({ id: a.id, kind: 'crash', until: a.until, peak: a.peak });
+}
+export const crashStatus = () => crash?.status() ?? null;
+export const askBattery = () => crash?.askBattery();
 
-crash?.addListener('onImpact', async ({ peak }) => {
-  await languageReady;
-  await Notifications.scheduleNotificationAsync({
-    content: { title: tr('Kya tum theek ho?', 'کیا تم ٹھیک ہو؟'), body: tr('15 second mein app khol kar batao, warna madad bulayi jayegi', '15 سیکنڈ میں ایپ کھول کر بتاؤ، ورنہ مدد بلائی جائے گی'), sound: true, priority: 'max' },
-    trigger: Platform.OS === 'android' ? { channelId: 'urgent' } : null,
-  });
-  await startAlarm('crash', 15, peak);
+// Called by SafetyService, also when no screen is open.
+AppRegistry.registerHeadlessTask('KhairiyatSafety', () => async (e: NativeAlarm & { type: 'hit' | 'fire' | 'answered' | 'texted'; phones: string }) => {
+  if (e.type === 'hit') {
+    setAlarm({ id: e.id, kind: 'crash', until: e.until, peak: e.peak });
+    const l = await Location.getLastKnownPositionAsync({ maxAge: 15 * 60_000 }).catch(() => null);
+    // Sent at once, so the server can finish the countdown if this phone breaks.
+    await send('sos_start', { p_id: e.id, p_kind: 'crash', p_delay: Math.max(0, Math.round((e.until - Date.now()) / 1000)), p_lat: l?.coords.latitude ?? null, p_lng: l?.coords.longitude ?? null, p_peak: e.peak });
+  } else if (e.type === 'answered') {
+    setAlarm(null);
+    await send('sos_cancel', { p_id: e.id });
+  } else if (e.type === 'fire') {
+    setAlarm(null);
+    const online = await send('sos_fire', { p_id: e.id });
+    if (online) crash?.serverKnows(e.id);
+    setFired({ online, texted: 0 });
+    await sosMode();
+  } else {
+    const phones = e.phones ? e.phones.split(',') : [];
+    setFired({ online: false, texted: phones.length });
+    if (phones.length) await send('sos_sms_sent', { p_id: e.id, p_phones: phones });
+  }
 });
-crash?.addListener('onNoAnswer', () => { fireAlarm(); });

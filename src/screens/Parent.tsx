@@ -1,39 +1,158 @@
-import { useState } from 'react';
-import { Alert, Linking, ScrollView, View } from 'react-native';
-import { eventText, tr } from '../i18n';
-import { minutesLeft, tripProgress } from '../policy';
-import { Scene } from '../Scene';
+import { useEffect, useState } from 'react';
+import crash from '../../modules/crash-detector';
+import { Alert, BackHandler, Linking, Pressable, ScrollView, View } from 'react-native';
+import { eventText, tr, useLang, useUrdu } from '../i18n';
+import { minutesLeft, placeAt, tripProgress } from '../policy';
 import { rpc } from '../supabase';
-import { Btn, Card, Pick, T, time } from '../ui';
-import type { Family } from '../useFamily';
+import type { Ev, Loc, Outing, Place, Profile, Trip } from '../types';
+import { Btn, C, Head, Hero, Icon, page, T, time, TONES, type Tone } from '../ui';
+import { type Family, kidsOf } from '../useFamily';
+import { span } from './Child';
+import { Code, type SettingsPage } from './Settings';
 
-export function Parent({ data, now, reload, childId, setChildId }: { data: Family; now: number; reload: () => Promise<void>; childId?: string; setChildId: (id: string) => void }) {
+function ago(iso: string, now: number): string {
+  const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  if (m < 1) return tr('Just now', 'ابھی', 'Abhi');
+  if (m < 60) return tr(`${m} min ago`, `${m} منٹ پہلے`, `${m} minute pehle`);
+  return m < 1440 ? time(iso) : tr(`${Math.floor(m / 1440)} days ago`, `${Math.floor(m / 1440)} دن پہلے`, `${Math.floor(m / 1440)} din pehle`);
+}
+const names = new Map<string, string | null>();
+/** Area and city, such as "Gulshan-e-Iqbal, Karachi". Empty when the phone cannot tell. */
+function useAddress(loc?: Loc): string {
+  const lang = useLang();
+  const key = loc ? `${lang}${loc.lat.toFixed(3)},${loc.lng.toFixed(3)}` : '';
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!loc || names.has(key)) return;
+    let on = true;
+    crash?.placeName(loc.lat, loc.lng, lang === 'ur' ? 'ur' : 'en').then((n) => { names.set(key, n); if (on) tick((x) => x + 1); }).catch(() => {});
+    return () => { on = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return names.get(key) ?? '';
+}
+const map = (l: Loc) => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${l.lat},${l.lng}`);
+
+const backBy = (o: Outing) => tr(`Back home by ${time(o.back_at)}`, `گھر واپسی ${time(o.back_at)} تک`, `Ghar wapsi ${time(o.back_at)} tak`);
+
+/** One child in the list of several. */
+function KidCard({ kid, st, outing, loc, now, onPress }: { kid: Profile; st: ReturnType<typeof status>; outing?: Outing; loc?: Loc; now: number; onPress: () => void }) {
+  const { bg, fg } = TONES[st.tone], where = useAddress(loc), ur = useUrdu();
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ backgroundColor: bg, borderRadius: 22, padding: 18, gap: 2, opacity: pressed ? 0.8 : 1 })}>
+      <T bold color={fg}>{kid.name}</T>
+      <T size="big" color={fg}>{st.title}</T>
+      <T size="small" color={fg}>{st.sub}</T>
+      {outing && Date.parse(outing.back_at) > now && <T size="small" bold color={fg}>{backBy(outing)}</T>}
+      {loc && <Pressable accessibilityRole="button" accessibilityLabel={tr(`${kid.name} on the map`, `${kid.name} نقشے پر`, `${kid.name} naqshe par`)} onPress={() => map(loc)} style={{ flexDirection: ur ? 'row-reverse' : 'row', alignItems: 'center', gap: 8, minHeight: 46 }}>
+        <Icon name="pin" color={fg} size={20} /><T bold color={fg} style={{ flexShrink: 1 }}>{where || tr('See on map', 'نقشے پر دیکھیں', 'Naqsha dekhein')}{now - Date.parse(loc.at) > 20 * 60_000 ? ` · ${ago(loc.at, now)}` : ''}</T>
+      </Pressable>}
+    </Pressable>
+  );
+}
+
+/** One sentence and one colour. It says only what the phone has really reported. */
+function status(kid: Profile, trip: Trip | undefined, last: Ev | undefined, now: number, loc?: Loc, places: Place[] = [], outing?: Outing): { tone: Tone; title: string; sub: string } {
+  const seen = tr(`Battery ${kid.battery ?? '?'}%, last contact ${time(kid.last_seen)}`, `بیٹری ${kid.battery ?? '?'}%، ${time(kid.last_seen)} پر رابطہ ہوا`, `Battery ${kid.battery ?? '?'}%, ${time(kid.last_seen)} par rabta hua`);
+  if (now - Date.parse(kid.last_seen) > 90 * 60_000) return { tone: 'look', title: tr('No contact with phone', 'فون سے رابطہ نہیں', 'Phone se rabta nahi'), sub: seen };
+  if (!kid.permissions_ok) return { tone: 'look', title: tr('Location is turned off', 'لوکیشن کی اجازت بند ہے', 'Location ki ijazat band hai'), sub: seen };
+  if (trip) {
+    const left = minutesLeft(trip.eta, now);
+    return left > 0 ? { tone: 'way', title: tr('On the way', 'راستے میں', 'Raste mein'), sub: tr(`${trip.destination} in ${left} minutes`, `${trip.destination}، ${left} منٹ میں`, `${trip.destination}, ${left} minute mein`) }
+      : { tone: 'look', title: tr('Running late', 'دیر ہو رہی ہے', 'Der ho rahi hai'), sub: tr(`${trip.destination}, ${-left} minutes late`, `${trip.destination}، ${-left} منٹ اوپر`, `${trip.destination}, ${-left} minute oopar`) };
+  }
+  if (outing && minutesLeft(outing.back_at, now) <= 0) return { tone: 'look', title: tr('Not back yet', 'ابھی واپس نہیں آیا', 'Abhi wapas nahi aaya'), sub: tr(`${outing.place}, was due ${time(outing.back_at)}`, `${outing.place}، ${time(outing.back_at)} تک آنا تھا`, `${outing.place}, ${time(outing.back_at)} tak aana tha`) };
+  // A location from the last 20 minutes says more than an older arrival.
+  if (loc && now - Date.parse(loc.at) < 20 * 60_000) {
+    const at = placeAt(loc, places);
+    const sub = tr(`${ago(loc.at, now)}, battery ${kid.battery ?? '?'}%`, `${ago(loc.at, now)}، بیٹری ${kid.battery ?? '?'}%`, `${ago(loc.at, now)}, battery ${kid.battery ?? '?'}%`);
+    if (at) return { tone: 'safe', title: tr(`At ${at.name}`, `${at.name} پر ہے`, `${at.name} par hai`), sub };
+    if (places.length) return { tone: 'way', title: tr('Out', 'باہر ہے', 'Bahar hai'), sub };
+  }
+  if (last && (last.kind === 'arrived' || last.kind === 'place_in')) return { tone: 'safe', title: tr(`Reached ${last.detail}`, `${last.detail} پہنچ گیا`, `${last.detail} pohanch gaya`), sub: tr(`${time(last.at)}, battery ${kid.battery ?? '?'}%`, `${time(last.at)}، بیٹری ${kid.battery ?? '?'}%`, `${time(last.at)}, battery ${kid.battery ?? '?'}%`) };
+  if (last?.kind === 'place_out') return { tone: 'way', title: tr(`Left ${last.detail}`, `${last.detail} سے نکلا`, `${last.detail} se nikla`), sub: tr(`${time(last.at)}, battery ${kid.battery ?? '?'}%`, `${time(last.at)}، بیٹری ${kid.battery ?? '?'}%`, `${time(last.at)}, battery ${kid.battery ?? '?'}%`) };
+  return { tone: 'safe', title: tr('Phone is connected', 'فون جڑا ہوا ہے', 'Phone jura hua hai'), sub: seen };
+}
+
+/** For parents, and for a sibling or helper a parent has chosen (they get no settings here). */
+export function Parent({ me, data, now, reload, childId, setChildId, open }: { me: Profile; open: (p: SettingsPage) => void; data: Family; now: number; reload: () => Promise<void>; childId?: string; setChildId: (id: string) => void }) {
   const [asked, setAsked] = useState<Record<string, number>>({});
-  const kids = data.people.filter((p) => p.role === 'child');
+  const ur = useUrdu();
+  const [askedBack, setAskedBack] = useState<Record<string, number>>({});
+  const [found, setFound] = useState<Record<string, number>>({});
+  const [all, setAll] = useState(false);
+  const kids = kidsOf(me, data), parent = me.role === 'parent';
+  const [inside, setInside] = useState(false);
+  const many = kids.length > 1, listing = many && !inside;
+  useEffect(() => {
+    if (!many || !inside) return;
+    const s = BackHandler.addEventListener('hardwareBackPress', () => { setInside(false); return true; });
+    return () => s.remove();
+  }, [many, inside]);
   const kid = kids.find((k) => k.id === childId) ?? kids[0];
-  if (!kid) return <View style={{ padding: 14 }}><Card><T big>{tr('Pehle bachay ko shamil karein', 'پہلے بچے کو شامل کریں')}</T><T>{tr('Settings mein code banayein, phir bachay ke phone par wohi code daalein.', 'سیٹنگز میں کوڈ بنائیں، پھر بچے کے فون پر وہی کوڈ ڈالیں۔')}</T></Card></View>;
-  const trip = data.trips.find((t) => t.user_id === kid.id), loc = data.locations.find((l) => l.user_id === kid.id);
+  const locOf = (id?: string) => data.locations.find((l) => l.user_id === id);
+  const outingOf = (id: string) => data.outings.find((o) => o.user_id === id);
+  const address = useAddress(listing ? undefined : locOf(kid?.id));
+  const see = (k: Profile) => status(k, data.trips.find((t) => t.user_id === k.id), data.events.find((e) => e.user_id === k.id && ['arrived', 'place_in', 'place_out'].includes(e.kind)), now, locOf(k.id), data.places, outingOf(k.id));
+  if (listing) return (
+    <ScrollView>
+      <Head title={parent ? tr('My children', 'میرے بچے', 'Mere bachay') : tr('Looking out for', 'جن کا خیال رکھنا ہے', 'Jin ka khayal rakhna hai')} />
+      <View style={{ paddingHorizontal: 16, paddingBottom: 24, gap: 12 }}>
+        {kids.map((k) => <KidCard key={k.id} kid={k} st={see(k)} outing={outingOf(k.id)} loc={locOf(k.id)} now={now} onPress={() => { setChildId(k.id); setInside(true); }} />)}
+      </View>
+    </ScrollView>
+  );
+  if (!kid && !parent) return (
+    <ScrollView>
+      <Hero tone="safe" title={tr('Ask a parent', 'امی ابو سے کہیں', 'Ammi Abbu se kahein')} sub={tr('They choose who you can look out for. It is in their Settings.', 'وہ چنتے ہیں کہ آپ کس کا خیال رکھیں۔ یہ ان کی سیٹنگز میں ہے۔', 'Woh chunte hain ke aap kis ka khayal rakhein. Yeh un ki Settings mein hai.')} />
+    </ScrollView>
+  );
+  if (!kid) return (
+    <ScrollView>
+      <Hero tone="safe" title={tr("Connect your child's phone", 'بچے کا فون جوڑیں', 'Bachay ka phone jorein')} />
+      <View style={page}>
+        <T>{tr("Install this app on your child's phone, choose “Son or daughter”, and enter this code.", 'بچے کے فون پر یہ ایپ کھولیں، “بیٹا یا بیٹی” چنیں، اور یہ کوڈ لکھیں۔', 'Bachay ke phone par yeh app kholein, “Beta ya beti” chunein, aur yeh code likhein.')}</T>
+        <Code role="child" label={tr('Get the code', 'کوڈ دکھائیں', 'Code dikhayein')} />
+      </View>
+    </ScrollView>
+  );
+  const trip = data.trips.find((t) => t.user_id === kid.id), loc = locOf(kid.id);
+  const events = data.events.filter((e) => e.user_id === kid.id);
+  const st = see(kid), out = outingOf(kid.id);
   const on = data.controls.find((c) => c.child_id === kid.id)?.location_on;
-  const left = trip ? minutesLeft(trip.eta, now) : 0;
+  const looking = now - (found[kid.id] ?? 0) < 60_000 && !(loc && Date.parse(loc.at) > (found[kid.id] ?? 0));
+  // The one thing still worth setting up, if any.
+  const todo: { page: SettingsPage; title: string; why: string } | null = !parent ? null : !data.contacts.some((c) => c.child_id === kid.id)
+    ? { page: 'contacts', title: tr('Add an emergency contact', 'ایمرجنسی رابطہ شامل کریں', 'Emergency contact shamil karein'), why: tr('Who should get an SMS if you do not answer?', 'آپ جواب نہ دیں تو SMS کس کو جائے؟', 'Aap jawab na dein to SMS kis ko jaye?') }
+    : !data.places.length ? { page: 'places', title: tr('Add your home', 'اپنا گھر شامل کریں', 'Apna ghar shamil karein'), why: tr(`Know when ${kid.name} gets home`, `${kid.name} کے گھر پہنچنے کی خبر ملے گی`, `${kid.name} ke ghar pohanchne ki khabar milegi`) } : null;
   const waiting = now - (asked[kid.id] ?? 0) < 120_000;
   return (
-    <ScrollView contentContainerStyle={{ padding: 14, gap: 12 }}>
-      {kids.length > 1 && <Card><Pick value={kid.id} onChange={setChildId} options={kids.map((k) => [k.id, k.name])} /></Card>}
-      <Card>
-        <Scene progress={trip ? tripProgress(trip.started_at, trip.eta, now) : null} to={trip?.destination ?? kid.name} />
-        <T big>{trip ? tr(`${kid.name} raste mein hai`, `${kid.name} راستے میں ہے`) : tr(`${kid.name} safar par nahi`, `${kid.name} سفر پر نہیں`)}</T>
-        {trip && <T bold>{left > 0 ? tr(`${trip.destination}: ${left} minute mein`, `${trip.destination}: ${left} منٹ میں`) : tr(`${-left} minute oopar ho gaye`, `${-left} منٹ اوپر ہو گئے`)}</T>}
-        <T mute>{tr('Battery', 'بیٹری')} {kid.battery ?? '?'}%, {tr('aakhri rabta', 'آخری رابطہ')} {time(kid.last_seen)}</T>
-        {!kid.permissions_ok && <T bold style={{ color: '#B30F3F' }}>{tr('Phone par location ki ijazat band hai', 'فون پر لوکیشن کی اجازت بند ہے')}</T>}
-        <Btn kind="main" label={waiting ? tr('Pooch liya, jawab ka intezar', 'پوچھ لیا، جواب کا انتظار') : tr('Beta, kahan ho?', 'بیٹا، کہاں ہو؟')} disabled={waiting}
-          onPress={async () => { const sent = await rpc<boolean>('ask', { p_child: kid.id }); setAsked({ ...asked, [kid.id]: Date.now() }); if (!sent) Alert.alert(tr('Abhi abhi poocha gaya hai', 'ابھی ابھی پوچھا گیا ہے')); await reload(); }} />
-        {loc ? <Btn label={tr(`Map par dekhein (${time(loc.at)})`, `نقشے پر دیکھیں (${time(loc.at)})`)} onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${loc.lat},${loc.lng}`)} />
-          : <T mute>{on ? tr('Abhi koi location nahi aayi', 'ابھی کوئی لوکیشن نہیں آئی') : tr('Location aap ne band rakhi hai', 'لوکیشن آپ نے بند رکھی ہے')}</T>}
-      </Card>
-      <Card>
-        <T bold>{tr('Aaj ka haal', 'آج کا حال')}</T>
-        {data.events.filter((e) => e.user_id === kid.id).slice(0, 15).map((e) => <T key={e.id} style={{ fontSize: 16 }}>{time(e.at)}  {eventText(e.kind, kid.name, e.detail)}</T>)}
-      </Card>
+    <ScrollView>
+      <Hero tone={st.tone} back={many ? () => setInside(false) : undefined} top={kid.name} title={st.title} sub={st.sub} progress={trip ? tripProgress(trip.started_at, trip.eta, now) : undefined} />
+      <View style={page}>
+        {out && Date.parse(out.back_at) > now && <View style={{ flexDirection: ur ? 'row-reverse' : 'row', alignItems: 'center', gap: 12, backgroundColor: C.soft, borderRadius: 18, padding: 16 }}>
+          <Icon name="clock" color={C.brand} /><View style={{ flex: 1 }}><T bold>{backBy(out)}</T><T size="small" mute>{out.place}, {span(minutesLeft(out.back_at, now))}</T></View>
+        </View>}
+        <Btn kind="main" icon="ask" label={waiting ? tr('Asked. Waiting for a reply.', 'پوچھ لیا، جواب کا انتظار', 'Pooch liya, jawab ka intezar') : tr('Where are you?', 'بیٹا، کہاں ہو؟', 'Beta, kahan ho?')} disabled={waiting}
+          onPress={async () => { const sent = await rpc<boolean>('ask', { p_child: kid.id }); setAsked({ ...asked, [kid.id]: Date.now() }); if (!sent) Alert.alert(tr('You asked a moment ago', 'ابھی ابھی پوچھا گیا ہے', 'Abhi abhi poocha gaya hai')); await reload(); }} />
+        {!out && <Btn icon="clock" label={now - (askedBack[kid.id] ?? 0) < 120_000 ? tr('Asked. Waiting for a reply.', 'پوچھ لیا، جواب کا انتظار', 'Pooch liya, jawab ka intezar') : tr('When will you be back?', 'کب واپس آؤ گے؟', 'Kab wapas aaoge?')} disabled={now - (askedBack[kid.id] ?? 0) < 120_000}
+          onPress={async () => { await rpc('ask_back', { p_child: kid.id }); setAskedBack({ ...askedBack, [kid.id]: Date.now() }); await reload(); }} />}
+        {loc && <View style={{ backgroundColor: C.soft, borderRadius: 18, padding: 16, gap: 10 }}>
+          <View><T bold>{address || tr('Last location', 'آخری لوکیشن', 'Aakhri location')}</T><T size="small" mute>{ago(loc.at, now)}</T></View>
+          <Btn kind="white" icon="pin" label={tr('See on map', 'نقشے پر دیکھیں', 'Naqsha dekhein')} onPress={() => map(loc)} />
+        </View>}
+        {on && <Btn kind="plain" label={looking ? tr('Getting location', 'لوکیشن آ رہی ہے', 'Location aa rahi hai') : tr('Get location now', 'ابھی کی لوکیشن لیں', 'Abhi ki location lein')} disabled={looking}
+          onPress={async () => { const at = Date.now(); const sent = await rpc<boolean>('locate', { p_child: kid.id }); if (sent) setFound({ ...found, [kid.id]: at }); else Alert.alert(tr('Please wait a minute', 'ایک منٹ رکیں', 'Aik minute rukein')); }} />}
+        {!loc && <T mute>{on ? tr('No location yet', 'ابھی کوئی لوکیشن نہیں آئی', 'Abhi koi location nahi aayi') : tr('Location is off in Settings', 'لوکیشن سیٹنگز میں بند ہے', 'Location Settings mein band hai')}</T>}
+        {todo && (
+          <Pressable accessibilityRole="button" onPress={() => open(todo.page)} style={{ flexDirection: ur ? 'row-reverse' : 'row', alignItems: 'center', gap: 14, backgroundColor: C.note, borderRadius: 18, padding: 16 }}>
+            <Icon name={todo.page === 'contacts' ? 'phone' : 'home'} color={C.ink} /><View style={{ flex: 1 }}><T bold>{todo.title}</T><T size="small">{todo.why}</T></View>
+          </Pressable>
+        )}
+        {events.length > 0 && <View style={{ gap: 10, marginTop: 8 }}>
+          {events.slice(0, all ? 20 : 3).map((e) => <View key={e.id} style={{ flexDirection: ur ? 'row-reverse' : 'row', gap: 14 }}><T mute style={{ width: 82 }}>{time(e.at)}</T><T style={{ flex: 1 }}>{eventText(e.kind, kid.name, e.detail)}</T></View>)}
+          {events.length > 3 && !all && <Btn kind="plain" label={tr('Show older', 'پرانی خبریں', 'Purani khabrein')} onPress={() => setAll(true)} />}
+        </View>}
+      </View>
     </ScrollView>
   );
 }

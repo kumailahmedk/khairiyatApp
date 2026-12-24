@@ -1,81 +1,75 @@
 package com.khairiyat.crash
 
-import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
-import android.os.Handler
-import android.os.HandlerThread
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.location.Geocoder
+import android.net.Uri
 import android.os.PowerManager
+import android.provider.Settings
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import kotlin.math.sqrt
+import org.json.JSONArray
+import java.util.Locale
 
-/**
- * Runs only during a trip, inside the app process that the location foreground service keeps alive.
- * Battery: the sensor chip collects samples itself and hands them over every 4 seconds,
- * so with a wake-up sensor the main processor can sleep in between.
- */
-class CrashModule : Module(), SensorEventListener {
-  private var detector: CrashDetector? = null
-  private var thread: HandlerThread? = null
-  private var handler: Handler? = null
-  private var wakeLock: PowerManager.WakeLock? = null
-  private val sensors get() = appContext.reactContext?.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+/** The switchboard between JavaScript and [SafetyService]. */
+class CrashModule : Module() {
+  private val context get() = appContext.reactContext?.applicationContext
 
+  @SuppressLint("BatteryLife")
   override fun definition() = ModuleDefinition {
     Name("CrashDetector")
-    Events("onImpact", "onNoAnswer")
 
-    Function("start") { level: Int -> start(level) }
-    Function("stop") { stop() }
-    Function("answered") { handler?.removeCallbacksAndMessages(COUNTDOWN); Unit }
-    OnDestroy { stop() }
-  }
-
-  @Synchronized
-  private fun start(level: Int): Boolean {
-    stop()
-    val manager = sensors ?: return false
-    val wakeUp = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)
-    val sensor = wakeUp ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return false
-    if (wakeUp == null) {
-      val power = appContext.reactContext?.getSystemService(Context.POWER_SERVICE) as? PowerManager
-      wakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "khairiyat:crash")?.apply { acquire(MAX_TRIP_MS) }
+    /** Saved on the phone, so the service follows the parent's settings without the app. */
+    Function("configure") { level: Int, always: Boolean, trip: Boolean, name: String, contacts: List<String>, lang: String, smsLang: String ->
+      val c = context
+      if (c == null) false
+      else {
+        Safety.prefs(c).edit().putInt("level", level).putBoolean("always", always).putBoolean("trip", trip)
+          .putString("name", name).putString("contacts", JSONArray(contacts).toString()).putString("lang", lang).putString("smsLang", smsLang).apply()
+        Safety.watchRides(c)
+        Safety.apply(c)
+      }
     }
-    detector = CrashDetector(level)
-    val worker = HandlerThread("crash-detector").apply { start() }
-    thread = worker
-    handler = Handler(worker.looper)
-    return manager.registerListener(this, sensor, 20_000, 4_000_000, handler)
-  }
 
-  @Synchronized
-  private fun stop() {
-    sensors?.unregisterListener(this)
-    handler?.removeCallbacksAndMessages(null)
-    thread?.quitSafely()
-    thread = null
-    handler = null
-    detector = null
-    wakeLock?.let { if (it.isHeld) it.release() }
-    wakeLock = null
-  }
+    Function("answer") { SafetyService.live?.answer(); Unit }
+    Function("fireNow") { SafetyService.live?.fireNow(); Unit }
+    Function("serverKnows") { id: String -> SafetyService.live?.serverKnows(id); Unit }
 
-  override fun onSensorChanged(e: SensorEvent) {
-    val g = sqrt((e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]).toDouble()) / 9.81
-    val result = detector?.feed(e.timestamp / 1e9, g) ?: return
-    if (result.verdict != Verdict.CRASH) return
-    sendEvent("onImpact", mapOf("peak" to result.peakG))
-    handler?.removeCallbacksAndMessages(COUNTDOWN)
-    handler?.postAtTime({ sendEvent("onNoAnswer", emptyMap<String, Any>()) }, COUNTDOWN, android.os.SystemClock.uptimeMillis() + 15_000)
-  }
+    /** The question on screen right now, for when the app is opened from the notification. */
+    Function("current") {
+      SafetyService.alarm?.takeIf { !it.fired }?.let { mapOf("id" to it.id, "peak" to it.peak, "until" to it.until.toDouble()) }
+    }
 
-  override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    Function("status") {
+      val c = context
+      mapOf(
+        "running" to (SafetyService.live != null),
+        "rides" to (c != null && Safety.canSeeRides(c)),
+        "battery" to (c != null && c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName))
+      )
+    }
 
-  private companion object {
-    val COUNTDOWN = Any()
-    const val MAX_TRIP_MS = 6 * 60 * 60 * 1000L
+    /** Area and city from the phone's own geocoder. Needs no permission. */
+    AsyncFunction("placeName") { lat: Double, lng: Double, lang: String ->
+      val c = context
+      if (c == null || !Geocoder.isPresent()) null
+      else try {
+        @Suppress("DEPRECATION")
+        val a = Geocoder(c, Locale(lang)).getFromLocation(lat, lng, 1)?.firstOrNull()
+        listOfNotNull(a?.subLocality ?: a?.thoroughfare, a?.locality).distinct().joinToString(", ").ifEmpty { null }
+      } catch (e: Exception) {
+        null
+      }
+    }
+
+    Function("askBattery") {
+      val c = context
+      if (c != null) {
+        val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { c.startActivity(ask) }.onFailure { runCatching { c.startActivity(list) } }
+      }
+      Unit
+    }
   }
 }

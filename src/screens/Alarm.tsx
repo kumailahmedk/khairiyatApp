@@ -1,25 +1,32 @@
 import * as SMS from 'expo-sms';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
-import { alarmStore, cancelAlarm, fireAlarm, type Fired, sync } from '../background';
+import { alarmStore, cancelAlarm, fireAlarm, firedStore, sync } from '../background';
 import { tr } from '../i18n';
 import { send } from '../outbox';
 import { rpc } from '../supabase';
 import type { Contact, Profile, Sos } from '../types';
+import { StatusBar } from 'expo-status-bar';
 import { Btn, C, T } from '../ui';
 
 const white = { color: C.white, textAlign: 'center' as const };
-const Full = ({ children }: { children: React.ReactNode }) => <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: C.red, zIndex: 10 }}><ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 14, padding: 24 }}>{children}</ScrollView></View>;
+const Full = ({ children }: { children: React.ReactNode }) => <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: C.red, zIndex: 10 }}><StatusBar style="light" /><ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 14, padding: 24 }}>{children}</ScrollView></View>;
+/** Opens WhatsApp with the message written. Without a number, the person picks the chats. Pressing Send is up to them. */
+const whatsApp = (text: string, phone = '') => Linking.openURL(`https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`);
+const needsHelp = (name: string, at?: { lat: number | null; lng: number | null }) => {
+  const link = at && at.lat !== null ? ` https://maps.google.com/?q=${at.lat},${at.lng}` : '';
+  return tr(`${name} needs help!${link}`, `${name} کو مدد چاہیے!${link}`, `${name} ko madad chahiye!${link}`);
+};
 const call = (n: string) => Linking.openURL('tel:' + n);
-const Numbers = () => <><Btn kind="white" label={tr('Police 15 ko call', 'پولیس 15 کو کال')} onPress={() => call('15')} /><Btn kind="white" label={tr('Rescue 1122 ko call', 'ریسکیو 1122 کو کال')} onPress={() => call('1122')} /></>;
+const Numbers = () => <><Btn kind="white" icon="phone" label={tr('Call Police 15', 'پولیس 15 کو کال', 'Police 15 ko call')} onPress={() => call('15')} /><Btn kind="white" icon="phone" label={tr('Call Rescue 1122', 'ریسکیو 1122 کو کال', 'Rescue 1122 ko call')} onPress={() => call('1122')} /></>;
 
 /** Child's side: the countdown, then who is coming. */
 export function ChildAlarm({ me, contacts, active, people, reload }: { me: Profile; contacts: Contact[]; active?: Sos; people: Profile[]; reload: () => Promise<void> }) {
   const alarm = useSyncExternalStore(alarmStore.sub, alarmStore.get);
   const [left, setLeft] = useState(0);
-  const [result, setResult] = useState<Fired | null>(null);
+  const result = useSyncExternalStore(firedStore.sub, firedStore.get);
   const offline = result && !result.online;
-  const fire = async () => { const r = await fireAlarm(); if (r) setResult(r); await reload(); };
+  const fire = async () => { await fireAlarm(); await reload(); };
   useEffect(() => {
     if (!alarm) return;
     const tick = () => { const n = Math.ceil((alarm.until - Date.now()) / 1000); setLeft(Math.max(0, n)); if (n <= 0) { clearInterval(t); fire(); } };
@@ -29,42 +36,49 @@ export function ChildAlarm({ me, contacts, active, people, reload }: { me: Profi
   }, [alarm]);
   if (alarm) return (
     <Full>
-      <T big style={white}>{alarm.kind === 'crash' ? tr('Kya tum theek ho?', 'کیا تم ٹھیک ہو؟') : tr('Alert ja raha hai', 'الرٹ جا رہا ہے')}</T>
-      <T accessibilityLiveRegion="assertive" style={[white, { fontSize: 88, lineHeight: 100, fontWeight: '800' }]}>{left}</T>
-      <Btn kind="white" label={alarm.kind === 'crash' ? tr('Main theek hoon', 'میں ٹھیک ہوں') : tr('Cancel karo', 'کینسل کرو')} onPress={async () => { await cancelAlarm(); }} />
-      <Btn kind="white" label={tr('Abhi madad bhejo', 'ابھی مدد بھیجو')} onPress={fire} />
+      <T size="huge" style={white}>{alarm.kind === 'crash' ? tr('Are you OK?', 'کیا تم ٹھیک ہو؟', 'Kya tum theek ho?') : tr('Calling for help', 'الرٹ جا رہا ہے', 'Alert ja raha hai')}</T>
+      <T size="huge" accessibilityLiveRegion="assertive" style={[white, { fontSize: 110, lineHeight: 124 }]}>{left}</T>
+      <Btn kind="white" label={alarm.kind === 'crash' ? tr('I am OK', 'میں ٹھیک ہوں', 'Main theek hoon') : tr('Cancel', 'کینسل کرو', 'Cancel karo')} onPress={async () => { await cancelAlarm(); }} />
+      <Btn kind="white" label={tr('Send help now', 'ابھی مدد بھیجو', 'Abhi madad bhejo')} onPress={fire} />
     </Full>
   );
   if (offline && !active) return (
     <Full>
-      <T big style={white}>{result.texted ? tr(`SIM se ${result.texted} contacts ko SMS chala gaya`, `سم سے ${result.texted} رابطوں کو SMS چلا گیا`) : tr('Internet nahi hai, alert abhi nahi gaya', 'انٹرنیٹ نہیں ہے، الرٹ ابھی نہیں گیا')}</T>
-      <T style={white}>{tr('Ammi Abbu ki app mein alert internet aate hi jayega. Abhi call karein.', 'امی ابو کی ایپ میں الرٹ انٹرنیٹ آتے ہی جائے گا۔ ابھی کال کریں۔')}</T>
+      <T size="huge" style={white}>{result.texted ? tr(`SMS sent to ${result.texted} contacts`, `سم سے ${result.texted} رابطوں کو SMS چلا گیا`, `SIM se ${result.texted} contacts ko SMS chala gaya`) : tr('No internet. Alert not sent yet.', 'انٹرنیٹ نہیں ہے، الرٹ ابھی نہیں گیا', 'Internet nahi hai, alert abhi nahi gaya')}</T>
+      <T style={white}>{tr('The app will alert your parents when the internet is back. Call for help now.', 'امی ابو کی ایپ میں الرٹ انٹرنیٹ آتے ہی جائے گا۔ ابھی کال کریں۔', 'Ammi Abbu ki app mein alert internet aate hi jayega. Abhi call karein.')}</T>
       <Numbers />
-      {contacts.length > 0 && !result.texted && <Btn kind="white" label={tr('Contacts ko SMS', 'رابطوں کو SMS')} onPress={() => SMS.sendSMSAsync(contacts.map((c) => c.phone), tr(`${me.name} ko madad chahiye`, `${me.name} کو مدد چاہیے`))} />}
-      <Btn kind="white" label={tr('Wapas', 'واپس')} onPress={() => setResult(null)} />
+      {contacts.length > 0 && !result.texted && <Btn kind="white" label={tr('SMS my contacts', 'رابطوں کو SMS', 'Contacts ko SMS')} onPress={() => SMS.sendSMSAsync(contacts.map((c) => c.phone), tr(`${me.name} needs help`, `${me.name} کو مدد چاہیے`, `${me.name} ko madad chahiye`))} />}
+      <Btn kind="white" label={tr('Back', 'واپس', 'Wapas')} onPress={() => firedStore.clear()} />
     </Full>
   );
   if (!active) return null;
   const by = people.find((p) => p.id === active.acked_by)?.name;
   return (
     <Full>
-      <T big style={white}>{by ? tr(`${by} ko alert mil gaya, madad aa rahi hai`, `${by} کو الرٹ مل گیا، مدد آ رہی ہے`) : tr('Alert chala gaya', 'الرٹ چلا گیا')}</T>
+      <T size="huge" style={white}>{by ? tr(`${by} got the alert. Help is coming.`, `${by} کو الرٹ مل گیا، مدد آ رہی ہے`, `${by} ko alert mil gaya, madad aa rahi hai`) : tr('Alert sent', 'الرٹ چلا گیا', 'Alert chala gaya')}</T>
       <Numbers />
-      <Btn kind="white" label={tr('Ab main theek hoon', 'اب میں ٹھیک ہوں')} onPress={async () => { await send('sos_cancel', { p_id: active.id }); await sync(); await reload(); }} />
+      {contacts.slice(0, 2).map((c) => <Btn key={c.id} kind="white" icon="chat" label={tr(`WhatsApp ${c.name}`, `${c.name} کو WhatsApp`, `${c.name} ko WhatsApp`)} onPress={() => whatsApp(needsHelp(me.name, active), c.phone)} />)}
+      <Btn kind="white" label={tr('I am OK now', 'اب میں ٹھیک ہوں', 'Ab main theek hoon')} onPress={async () => { await send('sos_cancel', { p_id: active.id }); await sync(); await reload(); }} />
     </Full>
   );
 }
 
 /** Parent's side: covers the whole app until someone answers. */
-export function ParentAlarm({ sos, child, reload }: { sos: Sos; child?: Profile; reload: () => Promise<void> }) {
+export function ParentAlarm({ sos, child, reload, hide }: { hide?: () => void; sos: Sos; child?: Profile; reload: () => Promise<void> }) {
   const name = child?.name ?? '';
   return (
     <Full>
-      <T big style={white}>{sos.kind === 'crash' ? tr(`Shayad ${name} ka accident hua hai!`, `شاید ${name} کا حادثہ ہوا ہے!`) : tr(`${name} ko madad chahiye!`, `${name} کو مدد چاہیے!`)}</T>
-      {sos.lat !== null && <Btn kind="white" label={tr('Map par dekhein', 'نقشے پر دیکھیں')} onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${sos.lat},${sos.lng}`)} />}
+      <T size="huge" style={white}>{sos.kind === 'crash' ? tr(`${name} may have had an accident!`, `شاید ${name} کا حادثہ ہوا ہے!`, `Shayad ${name} ka accident hua hai!`) : tr(`${name} needs help!`, `${name} کو مدد چاہیے!`, `${name} ko madad chahiye!`)}</T>
+      {sos.lat !== null && <Btn kind="white" icon="pin" label={tr('See on map', 'نقشے پر دیکھیں', 'Map par dekhein')} onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${sos.lat},${sos.lng}`)} />}
       <Numbers />
-      <Btn kind="white" label={tr('Main sambhal raha/rahi hoon', 'میں سنبھال رہا/رہی ہوں')} onPress={async () => { await rpc('sos_ack', { p_id: sos.id }); await reload(); }} />
-      <T style={white}>{tr('Jawab na dein to har minute agle emergency contact ko SMS jayega.', 'جواب نہ دیں تو ہر منٹ اگلے ایمرجنسی رابطے کو SMS جائے گا۔')}</T>
+      <Btn kind="white" icon="chat" label={tr('Tell others on WhatsApp', 'WhatsApp پر سب کو بتائیں', 'WhatsApp par sab ko batayein')} onPress={() => whatsApp(needsHelp(name, sos))} />
+      {hide ? <>
+        <T style={white}>{tr('Tell a grown-up now.', 'ابھی کسی بڑے کو بتاؤ۔', 'Abhi kisi baray ko batao.')}</T>
+        <Btn kind="white" label={tr('I told them', 'بتا دیا', 'Bata diya')} onPress={hide} />
+      </> : <>
+        <Btn kind="white" icon="check" label={tr('I am handling this', 'میں سنبھال رہا/رہی ہوں', 'Main sambhal raha/rahi hoon')} onPress={async () => { await rpc('sos_ack', { p_id: sos.id }); await reload(); }} />
+        <T style={white}>{tr('If no one answers, the next emergency contact gets an SMS every minute.', 'جواب نہ دیں تو ہر منٹ اگلے ایمرجنسی رابطے کو SMS جائے گا۔', 'Jawab na dein to har minute agle emergency contact ko SMS jayega.')}</T>
+      </>}
     </Full>
   );
 }

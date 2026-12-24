@@ -4,7 +4,9 @@
   "project_id": "khairiyat",
   "auth": {
     // A child joins with a code from a parent, without an email address.
-    "enable_anonymous_sign_ins": true
+    "enable_anonymous_sign_ins": true,
+    // Parents can start at once, without opening an email first.
+    "email": { "enable_confirmations": false }
   },
   "db": {
     // Filled in by setup.sh. The database uses these two to call the push function.

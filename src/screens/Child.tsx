@@ -1,101 +1,116 @@
-import * as Location from 'expo-location';
-import * as Notifications from 'expo-notifications';
 import { randomUUID } from 'expo-crypto';
-import { useCallback, useEffect, useState } from 'react';
-import { AppState, Linking, PermissionsAndroid, ScrollView, View } from 'react-native';
-import { applyPlan, permissionsOk, smsPossible, smsReady, startAlarm, sync } from '../background';
+import { useState } from 'react';
+import { ScrollView, View } from 'react-native';
+import { applyPlan, startAlarm, sync } from '../background';
 import { tr } from '../i18n';
-import { minutesLeft, tripProgress } from '../policy';
-import { Scene } from '../Scene';
+import { isHome, minutesLeft, tripProgress } from '../policy';
 import { rpc } from '../supabase';
 import type { Profile } from '../types';
-import { Btn, C, Card, Field, Pick, Row, T } from '../ui';
+import { Btn, Field, Hero, Item, page, placeIcon, Row, T, time } from '../ui';
 import type { Family } from '../useFamily';
+import { Setup, useNeeds } from './Setup';
 
+/** 95 → "1 h 35 min left" */
+export function span(m: number): string {
+  const h = Math.floor(m / 60), r = m % 60;
+  return h ? tr(`${h} h ${r} min left`, `${h} گھنٹے ${r} منٹ باقی`, `${h} ghante ${r} minute baqi`) : tr(`${r} minutes left`, `${r} منٹ باقی`, `${r} minute baqi`);
+}
+
+/** Shows one thing at a time: a question from home, or the trip, or "where are you going?". */
 export function Child({ me, data, now, reload }: { me: Profile; data: Family; now: number; reload: () => Promise<void> }) {
-  const [ok, setOk] = useState(true);
-  const [sms, setSms] = useState(true);
-  const [dest, setDest] = useState(''), [mins, setMins] = useState(30);
-  const check = useCallback(() => { setSms(!smsPossible || smsReady()); permissionsOk().then(setOk).catch(() => setOk(false)); }, []);
-  useEffect(() => { check(); const s = AppState.addEventListener('change', (st) => st === 'active' && check()); return () => s.remove(); }, [check]);
-
+  const [other, setOther] = useState<string | null>(null);
+  const [going, setGoing] = useState<string | null>(null); // chosen place, waiting for "when will you be back?"
+  const [again2, setAgain2] = useState(false);
   const controls = data.controls.find((c) => c.child_id === me.id);
+  const { needs, next, check, skip, again } = useNeeds((controls?.crash_level ?? 0) > 0);
   const trip = data.trips.find((t) => t.user_id === me.id);
   const ask = data.messages.find((m) => m.kind === 'ask' && m.to_id === me.id);
   const answered = !ask || data.messages.some((m) => m.from_id === me.id && (m.to_id === ask.from_id || !m.to_id) && m.at > ask.at) || now - Date.parse(ask.at) > 30 * 60_000;
-  const asker = data.people.find((p) => p.id === ask?.from_id)?.name ?? '';
   const refresh = async () => { await sync(); await reload(); };
-
-  const allow = async () => {
-    await Notifications.requestPermissionsAsync();
-    const f = await Location.requestForegroundPermissionsAsync();
-    const b = f.granted ? await Location.requestBackgroundPermissionsAsync() : f;
-    if (!b.granted && !b.canAskAgain) await Linking.openSettings();
-    check(); await sync();
-  };
-  const allowSms = async () => {
-    const r = await PermissionsAndroid.request('android.permission.SEND_SMS');
-    if (r === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) await Linking.openSettings();
-    check(); await sync();
-  };
   const reply = async (text: string, then?: () => Promise<unknown>) => {
     await rpc('send_message', { p_id: randomUUID(), p_to: ask!.from_id, p_body: text });
     await then?.(); await refresh();
   };
-  const left = trip ? minutesLeft(trip.eta, now) : 0;
-  return (
-    <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={{ padding: 14, gap: 12 }} keyboardShouldPersistTaps="handled">
-        {!ok && (
-          <Card sun>
-            <T bold>{tr('Location ki ijazat chahiye', 'لوکیشن کی اجازت چاہیے')}</T>
-            <T>{tr('Khairiyat safar ke dauran, “kahan ho” poochne par aur SOS mein aap ki location ghar walon ko bhejta hai, chahe app band ho. Agli screen par “Allow all the time” chunein.', 'خیریت سفر کے دوران، “کہاں ہو” پوچھنے پر اور SOS میں آپ کی لوکیشن گھر والوں کو بھیجتا ہے، چاہے ایپ بند ہو۔ اگلی اسکرین پر “Allow all the time” چنیں۔')}</T>
-            <Btn kind="dark" label={tr('Ijazat dein', 'اجازت دیں')} onPress={allow} />
-          </Card>
-        )}
-        {ok && !sms && (
-          <Card sun>
-            <T bold>{tr('Emergency SMS ki ijazat', 'ایمرجنسی SMS کی اجازت')}</T>
-            <T>{tr('Sirf SOS ya accident mein aap ki SIM se emergency contacts ko SMS jayega, internet na ho tab bhi. SIM ka aam SMS rate lagega.', 'صرف SOS یا حادثے میں آپ کی سم سے ایمرجنسی رابطوں کو SMS جائے گا، انٹرنیٹ نہ ہو تب بھی۔ سم کا عام SMS ریٹ لگے گا۔')}</T>
-            <Btn kind="dark" label={tr('Ijazat dein', 'اجازت دیں')} onPress={allowSms} />
-          </Card>
-        )}
-        {!answered && (
-          <Card sun>
-            <T>{tr(`${asker} ka sawal`, `${asker} کا سوال`)}</T><T big>{tr('Beta, kahan ho?', 'بیٹا، کہاں ہو؟')}</T>
-            <Row><Btn flex kind="dark" label={tr('Raste mein hoon', 'راستے میں ہوں')} onPress={() => reply(tr('Raste mein hoon', 'راستے میں ہوں'))} />
-              <Btn flex kind="dark" label={tr('10 minute aur', '10 منٹ اور')} onPress={() => reply(tr('10 minute aur', '10 منٹ اور'), () => rpc('extend_trip', { p_minutes: 10 }))} /></Row>
-            <Row><Btn flex kind="dark" label={tr('Pohanch gaya', 'پہنچ گیا')} onPress={() => reply(tr('Pohanch gaya', 'پہنچ گیا'), () => rpc('end_trip'))} />
-              <Btn flex kind="dark" label={tr('Thori der mein call', 'تھوڑی دیر میں کال')} onPress={() => reply(tr('Thori der mein call karta hoon', 'تھوڑی دیر میں کال کرتا ہوں'))} /></Row>
-          </Card>
-        )}
-        {trip ? (
-          <Card>
-            <Scene progress={tripProgress(trip.started_at, trip.eta, now)} to={trip.destination} />
-            <T big>{left > 0 ? tr(`${left} minute baqi`, `${left} منٹ باقی`) : tr('Waqt ho gaya', 'وقت ہو گیا')}</T>
-            <Btn kind="main" label={tr('Pohanch gaya', 'پہنچ گیا')} onPress={async () => { await rpc('end_trip'); await refresh(); }} />
-            <Btn label={tr('10 minute aur', '10 منٹ اور')} onPress={async () => { await rpc('extend_trip', { p_minutes: 10 }); await refresh(); }} />
-          </Card>
-        ) : (
-          <Card>
-            <T big>{tr('Kahan ja rahe ho?', 'کہاں جا رہے ہو؟')}</T>
-            {data.places.length > 0 && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{data.places.map((p) => <Btn key={p.id} label={p.name} onPress={() => setDest(p.name)} />)}</View>}
-            <Field label={tr('Jagah', 'جگہ')} value={dest} onChangeText={setDest} maxLength={40} />
-            <Pick value={mins} onChange={setMins} options={[[15, '15 min'], [30, '30 min'], [45, '45 min'], [60, '60 min']]} />
-            <Btn kind="main" label={tr('Safar shuru karo', 'سفر شروع کرو')} disabled={!dest.trim()} onPress={async () => { await rpc('start_trip', { p_id: randomUUID(), p_destination: dest.trim(), p_minutes: mins }); await refresh(); await applyPlan(); setDest(''); }} />
-          </Card>
-        )}
-        {controls && (
-          <Card>
-            <T bold>{tr('Safety settings (sirf Ammi Abbu badal sakte hain)', 'سیفٹی سیٹنگز (صرف امی ابو بدل سکتے ہیں)')}</T>
-            <T>{tr('Location', 'لوکیشن')}: {controls.location_on ? tr('On, safar mein aur poochne par', 'آن، سفر میں اور پوچھنے پر') : tr('Band', 'بند')}</T>
-            <T>{tr('Accident detection', 'حادثے کی پہچان')}: {controls.crash_level && controls.location_on ? tr('On, safar mein', 'آن، سفر میں') : tr('Band', 'بند')}</T>
-            <T>{tr('Der ka alert', 'دیر کا الرٹ')}: {controls.late_alerts ? 'On' : tr('Band', 'بند')}</T>
-            <T mute>{tr('Emergency contacts', 'ایمرجنسی رابطے')}: {data.contacts.map((c) => c.name).join(', ') || tr('abhi koi nahi', 'ابھی کوئی نہیں')}</T>
-          </Card>
-        )}
-      </ScrollView>
-      <View style={{ padding: 12, backgroundColor: C.white }}><Btn kind="outline" label={tr('Madad chahiye (SOS)', 'مدد چاہیے (SOS)')} onPress={() => { startAlarm('manual', 5); }} /></View>
-    </View>
-  );
+  const outing = data.outings.find((o) => o.user_id === me.id);
+  // The way there starts with 30 minutes. "+10" is easier than choosing a time first.
+  const done = async () => { setOther(null); setGoing(null); setAgain2(false); await refresh(); await applyPlan(); };
+  const go = async (to: string) => { await rpc('start_trip', { p_id: randomUUID(), p_destination: to, p_minutes: 30 }); await done(); };
+  const goOut = async (to: string, back: number) => { await rpc('go_out', { p_id: randomUUID(), p_destination: to, p_minutes: Math.min(30, back), p_back: back }); await done(); };
+  const h = (n: number) => tr(n === 1 ? '1 hour' : `${n} hours`, n === 1 ? '1 گھنٹہ' : `${n} گھنٹے`, n === 1 ? '1 ghanta' : `${n} ghante`);
+  const TIMES: [number, string][] = [[30, tr('30 minutes', '30 منٹ', '30 minute')], [60, h(1)], [120, h(2)], [180, h(3)], [300, h(5)], [480, h(8)]];
+  const times = (pick: (m: number, label: string) => Promise<unknown>) => [0, 2, 4].map((i) => <Row key={i}>{TIMES.slice(i, i + 2).map(([m, label]) => <Btn key={m} flex kind="main" label={label} onPress={() => pick(m, label)} />)}</Row>);
+  // Going home needs no return time.
+  const choose = (to: string) => (isHome(to) ? go(to) : setGoing(to));
+  const arrived = tr('I have arrived', 'پہنچ گیا', 'Pohanch gaya'), later = tr('10 more minutes', '10 منٹ اور', '10 minute aur');
+
+  const sos = <View style={{ paddingHorizontal: 22, paddingVertical: 12 }}><Btn kind="danger" icon="help" label={tr('I need help', 'مدد چاہیے', 'Madad chahiye')} onPress={() => { startAlarm('manual', 5); }} /></View>;
+  if (answered && next) return <View style={{ flex: 1 }}><View style={{ flex: 1 }}><Setup key={next} need={next} left={needs.length} check={check} skip={skip} /></View>{sos}</View>;
+
+  let body;
+  if (!answered && ask!.body === 'back') {
+    const place = outing?.place ?? trip?.destination ?? tr('Out', 'باہر', 'Bahar');
+    body = <>
+      <Hero tone="look" top={tr(`${data.people.find((p) => p.id === ask!.from_id)?.name ?? ''} is asking`, `${data.people.find((p) => p.id === ask!.from_id)?.name ?? ''} کا سوال`, `${data.people.find((p) => p.id === ask!.from_id)?.name ?? ''} ka sawal`)} title={tr('When will you be back?', 'کب واپس آؤ گے؟', 'Kab wapas aaoge?')} />
+      <View style={page}>
+        {times(async (m, label) => { await rpc('set_back', { p_id: randomUUID(), p_place: place, p_back: m, p_to: ask!.from_id, p_text: label }); await done(); })}
+        <Btn icon="home" label={tr('I am back home', 'گھر آ گیا', 'Ghar aa gaya')} onPress={() => reply(tr('I am back home', 'گھر آ گیا', 'Ghar aa gaya'), () => rpc('outing_back'))} />
+      </View>
+    </>;
+  } else if (!answered) {
+    body = <>
+      <Hero tone="look" top={tr(`${data.people.find((p) => p.id === ask!.from_id)?.name ?? ''} is asking`, `${data.people.find((p) => p.id === ask!.from_id)?.name ?? ''} کا سوال`, `${data.people.find((p) => p.id === ask!.from_id)?.name ?? ''} ka sawal`)} title={tr('Where are you?', 'بیٹا، کہاں ہو؟', 'Beta, kahan ho?')} />
+      <View style={page}>
+        <Btn kind="main" icon="road" label={tr('On my way', 'راستے میں ہوں', 'Raste mein hoon')} onPress={() => reply(tr('On my way', 'راستے میں ہوں', 'Raste mein hoon'))} />
+        <Btn kind="main" icon="check" label={arrived} onPress={() => reply(arrived, () => rpc('end_trip'))} />
+        <Btn kind="main" icon="clock" label={later} onPress={() => reply(later, () => rpc('extend_trip', { p_minutes: 10 }))} />
+      </View>
+    </>;
+  } else if (trip) {
+    const left = minutesLeft(trip.eta, now);
+    body = <>
+      <Hero tone={left > 0 ? 'way' : 'look'} top={trip.destination} title={left > 0 ? tr(`${left} minutes left`, `${left} منٹ باقی`, `${left} minute baqi`) : tr('Have you arrived?', 'پہنچ گئے؟', 'Pohanch gaye?')} progress={tripProgress(trip.started_at, trip.eta, now)} />
+      <View style={page}>
+        <Btn kind="main" icon="check" label={arrived} onPress={async () => { await rpc('end_trip'); await refresh(); }} />
+        <Btn icon="clock" label={later} onPress={async () => { await rpc('extend_trip', { p_minutes: 10 }); await refresh(); }} />
+        {outing && <T center mute>{tr(`Back home by ${time(outing.back_at)}`, `گھر واپسی ${time(outing.back_at)} تک`, `Ghar wapsi ${time(outing.back_at)} tak`)}</T>}
+      </View>
+    </>;
+  } else if (going !== null) {
+    body = <>
+      <Hero tone="way" top={going} title={tr('When will you be back?', 'کب واپس آؤ گے؟', 'Kab wapas aaoge?')} sub={tr('Your parents will know when to expect you', 'امی ابو کو پتا ہوگا کہ کب تک انتظار کرنا ہے', 'Ammi Abbu ko pata hoga ke kab tak intezar karna hai')} />
+      <View style={page}>
+        {times((m) => goOut(going, m))}
+        <Btn label={tr('I am not sure', 'ابھی پتا نہیں', 'Abhi pata nahi')} onPress={() => go(going)} />
+        <Btn kind="plain" label={tr('Back', 'واپس', 'Wapas')} onPress={() => setGoing(null)} />
+      </View>
+    </>;
+  } else if (outing && !again2) {
+    const left = minutesLeft(outing.back_at, now);
+    body = <>
+      <Hero tone={left > 0 ? 'way' : 'look'} top={outing.place} title={left > 0 ? tr(`Home by ${time(outing.back_at)}`, `${time(outing.back_at)} تک گھر`, `${time(outing.back_at)} tak ghar`) : tr('Time to go home', 'گھر جانے کا وقت', 'Ghar jane ka waqt')}
+        sub={left > 0 ? span(left) : tr('Need more time? Tell your parents.', 'زیادہ وقت چاہیے؟ امی ابو کو بتاؤ۔', 'Zyada waqt chahiye? Ammi Abbu ko batao.')} />
+      <View style={page}>
+        <Btn kind="main" icon="home" label={tr('I am going home', 'گھر جا رہا ہوں', 'Ghar ja raha hoon')} onPress={() => go(data.places.find((p) => isHome(p.name))?.name ?? tr('Home', 'گھر', 'Ghar'))} />
+        <Btn icon="check" label={tr('I am back home', 'گھر آ گیا', 'Ghar aa gaya')} onPress={async () => { await rpc('outing_back'); await refresh(); }} />
+        <Btn icon="clock" label={tr('30 more minutes', '30 منٹ اور', '30 minute aur')} onPress={async () => { await rpc('outing_more', { p_minutes: 30 }); await refresh(); }} />
+        <Btn kind="plain" label={tr('I am going somewhere else', 'کہیں اور جا رہا ہوں', 'Kahin aur ja raha hoon')} onPress={() => setAgain2(true)} />
+      </View>
+    </>;
+  } else {
+    const places = data.places.length ? data.places.map((p) => p.name) : [tr('Home', 'گھر', 'Ghar'), tr('School', 'اسکول', 'School')];
+    body = <>
+      <Hero tone="safe" top={tr(`Hi ${me.name}`, `سلام ${me.name}`, `Salam ${me.name}`)} title={tr('Where are you going?', 'کہاں جا رہے ہو؟', 'Kahan ja rahe ho?')} />
+      <View style={page}>
+        {other === null ? <>
+          {places.map((p) => <Btn key={p} kind="main" icon={placeIcon(p)} label={p} onPress={() => choose(p)} />)}
+          <Btn icon="pin" label={tr('Somewhere else', 'کہیں اور', 'Kahin aur')} onPress={() => setOther('')} />
+        </> : <>
+          <Field label={tr('Name of the place', 'جگہ کا نام', 'Jagah ka naam')} value={other} onChangeText={setOther} maxLength={40} autoFocus />
+          <Row><Btn flex label={tr('Back', 'واپس', 'Wapas')} onPress={() => setOther(null)} /><Btn flex kind="main" label={tr('Go', 'چلیں', 'Chalein')} disabled={!other.trim()} onPress={() => choose(other.trim())} /></Row>
+        </>}
+      </View>
+      {needs.length > 0 && <Item title={tr('Some permissions are missing', 'کچھ اجازتیں باقی ہیں', 'Kuch ijazatein baqi hain')} sub={tr('Some alerts will not work without them', 'ان کے بغیر کچھ الرٹس کام نہیں کریں گے', 'In ke baghair kuch alerts kaam nahi karenge')} onPress={again} />}
+    </>;
+  }
+  return <View style={{ flex: 1 }}><ScrollView keyboardShouldPersistTaps="handled">{body}</ScrollView>{sos}</View>;
 }

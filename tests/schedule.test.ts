@@ -21,11 +21,11 @@ test('checks and sender are separate, and the sender waits for its secrets', asy
     await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8').replace(/create extension[^;]*;/g, ''));
     seen.push(await ran());
   }
-  assert.deepEqual(seen, ['RAN::END', 'RAN:001:END', 'RAN:001 002:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END']);
+  assert.deepEqual(seen, ['RAN::END', 'RAN:001:END', 'RAN:001 002:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END']);
   await db.exec('grant update on controls to authenticated'); // an unfinished or changed 001 must stop the setup
   assert.match(await ran(), /999/);
   const jobs = (await db.query<any>('select * from cron.job order by jobname')).rows;
-  assert.deepEqual(jobs.map((j) => j.command), ['select public.run_checks()', 'select public.kick_push()']);
+  assert.deepEqual(jobs.map((j) => j.command), ['select public.run_checks()', 'select public.check_outings()', 'select public.kick_push()']);
 
   const calls = async () => (await db.query<any>('select * from net.calls')).rows;
   const note = () => db.query(`insert into notifications(phone, title, body, kind) values ('+920000000001','a','b','sos')`);
