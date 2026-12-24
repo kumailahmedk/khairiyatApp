@@ -19,6 +19,7 @@ done
 [ -n "$NODE" ] || { echo "Node 22.13 ya naya chahiye. Chalayein: nvm install 22"; exit 1; }
 export PATH="$(dirname "$NODE"):$PATH" LANG=en_US.UTF-8
 echo "Node: $(node -v)   $(xcodebuild -version | head -1)"
+npm install --no-audit --no-fund --loglevel=error # new packages, if package.json changed
 
 # Push needs a paid team. With a free Apple ID the app cannot be signed if it asks for push.
 if [ -n "$TEAM" ]; then export IOS_PUSH=1; else unset IOS_PUSH || true; fi

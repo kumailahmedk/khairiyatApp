@@ -1,8 +1,10 @@
 package com.khairiyat.crash
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.telephony.TelephonyManager
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -13,6 +15,11 @@ class SmsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("EmergencySms")
     Function("ready") { appContext.reactContext?.let { Sms.ready(it) } ?: false }
+    /** False only when the phone is sure there is no SIM. No permission is needed to know this. */
+    Function("hasSim") {
+      val t = appContext.reactContext?.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+      t != null && t.phoneType != TelephonyManager.PHONE_TYPE_NONE && t.simState != TelephonyManager.SIM_STATE_ABSENT
+    }
     AsyncFunction("send") { phone: String, text: String, promise: Promise ->
       val context = appContext.reactContext
       if (context == null) promise.resolve(false) else Sms.send(context, phone, text) { promise.resolve(it) }

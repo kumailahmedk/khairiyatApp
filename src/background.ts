@@ -57,7 +57,8 @@ async function sendWaitingSms() {
   } catch (e) { console.warn('sms', e); } finally { texting = false; }
 }
 export const smsReady = () => simSms?.ready() ?? false;
-export const smsPossible = simSms !== null;
+/** No question about SMS on an iPhone or a phone without a SIM. */
+export const smsPossible = () => simSms?.hasSim() ?? false;
 
 export async function permissionsOk(): Promise<boolean> {
   const [f, b] = await Promise.all([Location.getForegroundPermissionsAsync(), Location.getBackgroundPermissionsAsync()]);
@@ -186,15 +187,27 @@ async function stopAll() {
 // Without this, Android hides notifications while the app is open. The data-only wake-up messages stay silent.
 Notifications.setNotificationHandler({
   handleNotification: async (n) => {
-    const show = Boolean(n.request.content.title);
+    // A call that comes while the app is open already fills the screen and rings.
+    const show = Boolean(n.request.content.title) && !(n.request.content.data?.kind === 'call' && AppState.currentState === 'active');
     return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
   },
 });
+
+/** Tells the server where to send this phone's alerts. The question itself is asked on its own screen (Setup). */
+export async function savePushToken() {
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+  if (!projectId || !(await Notifications.getPermissionsAsync()).granted) return;
+  await rpc('set_push_token', { p_token: (await Notifications.getExpoPushTokenAsync({ projectId })).data });
+}
 
 export async function registerBackground(role: Profile['role']) {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('normal', { name: 'Khairiyat', importance: Notifications.AndroidImportance.DEFAULT });
     await Notifications.setNotificationChannelAsync('urgent', { name: 'Emergency', importance: Notifications.AndroidImportance.MAX, vibrationPattern: [0, 500, 250, 500], bypassDnd: true });
+    // The alarm volume is used, so these are heard on a phone that is set to silent.
+    const loud = { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType.SONIFICATION };
+    await Notifications.setNotificationChannelAsync('alarm', { name: 'Emergency siren', importance: Notifications.AndroidImportance.MAX, sound: 'siren.wav', audioAttributes: loud, vibrationPattern: [0, 800, 300, 800, 300, 800], bypassDnd: true, lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC });
+    await Notifications.setNotificationChannelAsync('call', { name: 'Calls', importance: Notifications.AndroidImportance.MAX, sound: 'ring.wav', audioAttributes: { ...loud, usage: Notifications.AndroidAudioUsage.NOTIFICATION_RINGTONE }, vibrationPattern: [0, 900, 900, 900, 900, 900], lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC });
   }
   if (role === 'child') {
     // Not available on an iPhone without push. The rest must still start.
@@ -205,15 +218,15 @@ export async function registerBackground(role: Profile['role']) {
 }
 
 // ---------- SOS ----------
-export type Alarm = { id: string; kind: 'manual' | 'crash'; until: number; peak?: number };
+export type Alarm = { id: string; kind: 'manual' | 'crash'; until: number; peak?: number; voice?: boolean };
 let alarm: Alarm | null = null;
 const alarmSubs = new Set<() => void>();
 const setAlarm = (a: Alarm | null) => { alarm = a; alarmSubs.forEach((f) => f()); };
 export const alarmStore = { get: () => alarm, sub: (f: () => void) => { alarmSubs.add(f); return () => { alarmSubs.delete(f); }; } };
 
-export async function startAlarm(kind: 'manual' | 'crash', seconds: number, peak?: number) {
+export async function startAlarm(kind: 'manual' | 'crash', seconds: number, peak?: number, voice = false) {
   if (alarm) return;
-  const a: Alarm = { id: randomUUID(), kind, until: Date.now() + seconds * 1000, peak };
+  const a: Alarm = { id: randomUUID(), kind, until: Date.now() + seconds * 1000, peak, voice };
   setAlarm(a);
   const l = await Location.getLastKnownPositionAsync().catch(() => null);
   // Sent at once, so the server can finish the countdown if this phone cannot.

@@ -1,3 +1,4 @@
+import { getRecordingPermissionsAsync, useAudioRecorder } from 'expo-audio';
 import * as SMS from 'expo-sms';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
@@ -9,6 +10,7 @@ import { rpc } from '../supabase';
 import type { Contact, Profile, Sos } from '../types';
 import { StatusBar } from 'expo-status-bar';
 import { Btn, C, T } from '../ui';
+import { announce, playVoice, sendVoice, SMALL, startRecording, stopRecording, stopSound } from '../voice';
 
 const white = { color: C.white, textAlign: 'center' as const };
 const Full = ({ children }: { children: React.ReactNode }) => <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: C.red, zIndex: 10 }}><StatusBar style="light" /><ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 14, padding: 24 }}>{children}</ScrollView></View>;
@@ -27,7 +29,27 @@ export function ChildAlarm({ me, contacts, active, people, reload }: { me: Profi
   const [left, setLeft] = useState(0);
   const result = useSyncExternalStore(firedStore.sub, firedStore.get);
   const offline = result && !result.online;
-  const fire = async () => { await fireAlarm(); await reload(); };
+  const recorder = useAudioRecorder(SMALL);
+  const [recording, setRecording] = useState(false);
+  const fire = async () => {
+    const a = alarmStore.get();
+    const voice = a?.voice ? await stopRecording(recorder) : null;
+    setRecording(false);
+    await fireAlarm();
+    if (a && voice) sendVoice(a.id, voice).then(reload);
+    await reload();
+  };
+  // "Speak": the recording starts by itself. Without the microphone it is an ordinary alert.
+  useEffect(() => {
+    if (!alarm?.voice) return;
+    let on = true;
+    (async () => {
+      if (!(await getRecordingPermissionsAsync()).granted || !on) return;
+      await startRecording(recorder);
+      if (on) setRecording(true); else await stopRecording(recorder);
+    })().catch((e) => console.warn('record', e));
+    return () => { on = false; };
+  }, [alarm]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!alarm) return;
     const tick = () => { const n = Math.ceil((alarm.until - Date.now()) / 1000); setLeft(Math.max(0, n)); if (n <= 0) { clearInterval(t); fire(); } };
@@ -37,9 +59,10 @@ export function ChildAlarm({ me, contacts, active, people, reload }: { me: Profi
   }, [alarm]);
   if (alarm) return (
     <Full>
-      <T size="huge" style={white}>{alarm.kind === 'crash' ? tr('Are you OK?', 'کیا تم ٹھیک ہو؟', 'Kya tum theek ho?') : tr('Calling for help', 'الرٹ جا رہا ہے', 'Alert ja raha hai')}</T>
+      <T size="huge" style={white}>{alarm.kind === 'crash' ? tr('Are you OK?', 'کیا تم ٹھیک ہو؟', 'Kya tum theek ho?') : recording ? tr('Speak now', 'اب بولو', 'Ab bolo') : tr('Calling for help', 'الرٹ جا رہا ہے', 'Alert ja raha hai')}</T>
+      {recording && <T style={white}>{tr('Say what happened and where you are. Your parents will hear it.', 'بتاؤ کیا ہوا اور کہاں ہو۔ امی ابو یہ آواز سنیں گے۔', 'Batao kya hua aur kahan ho. Ammi Abbu yeh awaz sunenge.')}</T>}
       <T size="huge" accessibilityLiveRegion="assertive" style={[white, { fontSize: 110, lineHeight: 124 }]}>{left}</T>
-      <Btn kind="white" label={alarm.kind === 'crash' ? tr('I am OK', 'میں ٹھیک ہوں', 'Main theek hoon') : tr('Cancel', 'کینسل کرو', 'Cancel karo')} onPress={async () => { await cancelAlarm(); }} />
+      <Btn kind="white" label={alarm.kind === 'crash' ? tr('I am OK', 'میں ٹھیک ہوں', 'Main theek hoon') : tr('Cancel', 'کینسل کرو', 'Cancel karo')} onPress={async () => { if (alarm.voice) stopRecording(recorder); setRecording(false); await cancelAlarm(); }} />
       <Btn kind="white" label={tr('Send help now', 'ابھی مدد بھیجو', 'Abhi madad bhejo')} onPress={fire} />
     </Full>
   );
@@ -68,9 +91,21 @@ export function ChildAlarm({ me, contacts, active, people, reload }: { me: Profi
 export function ParentAlarm({ sos, child, reload, hide }: { hide?: () => void; sos: Sos; child?: Profile; reload: () => Promise<void> }) {
   const name = child?.name ?? '';
   const address = useAddress(sos.lat !== null && sos.lng !== null ? { lat: sos.lat, lng: sos.lng } : null);
+  // The phone says it out loud, then the child's own voice follows as soon as it is here.
+  useEffect(() => {
+    announce(sos.kind === 'crash' ? `توجہ! شاید ${name} کا حادثہ ہوا ہے!` : `توجہ! ${name} کو مدد چاہیے!`, sos.kind === 'crash' ? `Emergency! ${name} may have had an accident!` : `Emergency! ${name} needs help!`).catch((e) => console.warn('speak', e));
+    return stopSound;
+  }, [sos.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!sos.voice_at) return;
+    const t = setTimeout(() => { playVoice(sos.id).catch((e) => console.warn('voice', e)); }, 6000);
+    return () => clearTimeout(t);
+  }, [sos.id, sos.voice_at]);
   return (
     <Full>
       <T size="huge" style={white}>{sos.kind === 'crash' ? tr(`${name} may have had an accident!`, `شاید ${name} کا حادثہ ہوا ہے!`, `Shayad ${name} ka accident hua hai!`) : tr(`${name} needs help!`, `${name} کو مدد چاہیے!`, `${name} ko madad chahiye!`)}</T>
+      {!!sos.voice_at && <Btn kind="white" icon="mic" label={tr(`Hear ${name}'s voice`, `${name} کی آواز سنیں`, `${name} ki awaz sunein`)} onPress={() => playVoice(sos.id)} />}
+      {!!child?.phone && <Btn kind="white" icon="phone" label={tr(`Call ${name}`, `${name} کو کال`, `${name} ko call`)} onPress={() => call(child.phone!)} />}
       {!!address && <T size="big" selectable style={white}>{address}</T>}
       {sos.lat !== null && <Btn kind="white" icon="pin" label={tr('Open Google Maps', 'گوگل میپ کھولیں', 'Google Maps kholein')} onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${sos.lat},${sos.lng}`)} />}
       <Numbers />

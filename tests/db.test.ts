@@ -28,7 +28,7 @@ before(async () => {
     grant usage on schema auth, public to anon, authenticated, service_role;
     alter default privileges in schema public grant all on tables to anon, authenticated;
     alter default privileges in schema public grant execute on functions to anon, authenticated;`);
-  for (const f of ['001_init', '003_sms', '005_background', '006_languages', '007_phone_can_detect', '008_location_any_time', '009_back_by', '011_watchers', '012_ask_when_back', '013_whatsapp', '014_reconnect']) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
+  for (const f of ['001_init', '003_sms', '005_background', '006_languages', '007_phone_can_detect', '008_location_any_time', '009_back_by', '011_watchers', '012_ask_when_back', '013_whatsapp', '014_reconnect', '015_calls_voice']) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
   for (const u of [MOM, KID, SIS, STRANGER, DAD]) await db.query('insert into auth.users values ($1)', [u]);
   await as(MOM, `select create_family('Ghar','Ammi')`);
   await as(STRANGER, `select create_family('X','Stranger')`);
@@ -116,7 +116,7 @@ test('crash: cancel is silent; no answer fires from the server, then contacts on
   await checks(); assert.equal(await sms(), 0);
   await db.query(`update sos set fire_at=now() where id=$1`, [id(401)]);
   await checks(); assert.equal(await sms(), 1);
-  assert.equal((await one(`select count(*)::int n from notifications where kind='sos' and user_id is not null`)).n, 2);
+  assert.equal((await one(`select count(*)::int n from notifications where kind in ('sos','alarm') and user_id is not null`)).n, 2);
   await db.query(`update sos set next_at=now() where status='active'`);
   await checks(); assert.equal(await sms(), 2);
   await denied(as(KID, 'select sos_ack($1)', [id(401)]));
@@ -300,6 +300,44 @@ test('at 18 the parent lock and location end', async () => {
   await denied(as(SIS, `select add_locations('[]')`));
 });
 
+test('calls: only the two people, only in one family', async () => {
+  const C1 = id(901), C2 = id(902);
+  await denied(as(STRANGER, `select call_start($1,$2,'o')`, [C1, KID]));
+  await as(MOM, `select call_start($1,$2,'offer')`, [C1, KID]);
+  assert.equal((await as(KID, 'select * from my_calls()'))[0].offer, 'offer');
+  assert.equal((await as(SIS, 'select * from calls')).length, 0);
+  assert.equal((await one(`select kind k from notifications where user_id=$1 order by id desc limit 1`, [KID])).k, 'call');
+  assert.equal((await as(SIS, `select call_answer($1,'x') a`, [C1]))[0].a, false);
+  assert.equal((await as(KID, `select call_answer($1,'ans') a`, [C1]))[0].a, true);
+  assert.deepEqual((await as(MOM, 'select status, answer from calls where id=$1', [C1]))[0], { status: 'active', answer: 'ans' });
+  await as(SIS, 'select call_end($1)', [C1]); assert.equal((await one('select status s from calls where id=$1', [C1])).s, 'active');
+  await as(KID, 'select call_end($1)', [C1]); assert.equal((await one('select status s from calls where id=$1', [C1])).s, 'ended');
+  await as(KID, `select call_start($1,$2,'o')`, [C2, MOM]); await as(KID, 'select call_end($1)', [C2]);
+  assert.match((await one(`select title t from notifications where user_id=$1 order by id desc limit 1`, [MOM])).t, /issed|مسڈ/);
+  await denied(as(KID, `update calls set status='active'`));
+});
+
+test('a voice reaches the parents and nobody else', async () => {
+  const S = id(910);
+  await as(KID, `select sos_start($1,'manual',10,null,null,null)`, [S]);
+  await denied(as(SIS, `select voice_add($1,'AAAA')`, [S]));
+  await as(KID, 'select sos_fire($1)', [S]);
+  assert.equal((await one(`select kind k from notifications where user_id=$1 order by id desc limit 1`, [MOM])).k, 'alarm');
+  await as(KID, `select voice_add($1,'AAAA')`, [S]);
+  assert.equal((await as(MOM, 'select voice_get($1) v', [S]))[0].v, 'AAAA');
+  assert.ok((await as(MOM, 'select voice_at v from sos where id=$1', [S]))[0].v);
+  assert.equal((await as(STRANGER, 'select voice_get($1) v', [S]))[0].v, null);
+  await denied(as(MOM, 'select * from voices'));
+  await as(KID, 'select sos_cancel($1)', [S]);
+});
+
+test('phone numbers: own, or set by a parent', async () => {
+  await as(MOM, `select set_phone($1,'+923001234567')`, [KID]);
+  assert.equal((await as(KID, 'select phone p from profiles where id=$1', [KID]))[0].p, '+923001234567');
+  await denied(as(KID, `select set_phone($1,'+923001234567')`, [MOM])); await denied(as(STRANGER, `select set_phone($1,'')`, [KID]));
+  await denied(as(MOM, `select set_phone($1,'0300')`, [KID]));
+});
+
 // Last, because the child's id changes.
 test('a child who lost the app comes back as the same child', async () => {
   const NEW = id(12), OTHER = id(13); for (const u of [NEW, OTHER]) await db.query('insert into auth.users values ($1)', [u]);
@@ -316,4 +354,5 @@ test('a child who lost the app comes back as the same child', async () => {
   assert.equal((await as(MOM, `select * from profiles where name='Ali'`)).length, 1);
   assert.equal((await as(KID, 'select * from profiles')).length, 0); // the old phone sees nothing
   await denied(as(NEW, 'select set_controls($1,false,0,false)', [NEW]));
+  assert.equal((await one('select phone p from profiles where id=$1', [NEW])).p, '+923001234567');
 });

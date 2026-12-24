@@ -40,7 +40,9 @@
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_LOCATION",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
       ]
     },
     "plugins": [
@@ -61,7 +63,18 @@
         {
           "icon": "./assets/notification-icon.png",
           "color": "#0E7A5A",
-          "enableBackgroundRemoteNotifications": true
+          "enableBackgroundRemoteNotifications": true,
+          "sounds": [
+            "./assets/siren.wav",
+            "./assets/ring.wav"
+          ]
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Khairiyat uses the microphone for calls with your family and to send your voice when you ask for help.",
+          "enableBackgroundPlayback": false
         }
       ],
       "expo-background-task",

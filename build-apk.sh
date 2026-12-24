@@ -19,6 +19,7 @@ if [ -d "$STUDIO" ]; then export JAVA_HOME="$STUDIO"; fi
 [ -d "$ANDROID_HOME" ] || { echo "Android SDK nahi mila: $ANDROID_HOME"; exit 1; }
 [ -f .env ] || { echo ".env nahi hai. Pehle Supabase setup chalayein."; exit 1; }
 echo "Node: $(node -v)   Java: ${JAVA_HOME:-system}"
+npm install --no-audit --no-fund --loglevel=error # new packages, if package.json changed
 
 if [ ! -d android ] || [ "${1:-}" = "--clean" ]; then CI=1 npx expo prebuild -p android --clean; fi
 cd android

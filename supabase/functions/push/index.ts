@@ -10,7 +10,9 @@ async function sendPush(rows: Row[]): Promise<number[]> {
     // Only wakes the child's phone, to send a waiting SMS from its SIM or its location. Nothing is shown.
     if (r.kind === 'sms' || r.kind === 'locate') return [{ to: r.token, priority: 'high', data: { kind: r.kind }, _contentAvailable: true }];
     const base = { to: r.token, priority: r.urgent ? 'high' : 'normal', data: { kind: r.kind } };
-    const shown = { ...base, title: r.title, body: r.body, sound: 'default', channelId: r.urgent ? 'urgent' : 'normal' };
+    // An alert sounds the siren, a call rings. The sounds and channels are in the app.
+    const [sound, channelId] = r.kind === 'alarm' ? ['siren.wav', 'alarm'] : r.kind === 'call' ? ['ring.wav', 'call'] : ['default', r.urgent ? 'urgent' : 'normal'];
+    const shown = { ...base, title: r.title, body: r.body, sound, channelId, ...(r.kind === 'call' && { ttl: 45 }) };
     // The second, data-only message wakes the child's app so it can answer with a location.
     return r.kind === 'ask' || r.kind === 'controls' ? [shown, { ...base, priority: 'high', _contentAvailable: true }] : [shown];
   });

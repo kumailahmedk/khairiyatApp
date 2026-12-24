@@ -15,4 +15,4 @@ type Native = {
 export default requireOptionalNativeModule<Native>('CrashDetector');
 
 /** SMS from the phone's own SIM. null on iOS and in Expo Go. */
-export const simSms = requireOptionalNativeModule<{ ready(): boolean; send(phone: string, text: string): Promise<boolean>; pickContact(): Promise<{ name: string; phone: string } | null> }>('EmergencySms');
+export const simSms = requireOptionalNativeModule<{ ready(): boolean; hasSim(): boolean; send(phone: string, text: string): Promise<boolean>; pickContact(): Promise<{ name: string; phone: string } | null> }>('EmergencySms');

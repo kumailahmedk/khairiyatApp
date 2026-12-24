@@ -6,11 +6,13 @@ import { tr, useLang } from '../i18n';
 import { simSms } from '../../modules/crash-detector';
 import { normalizePhone } from '../policy';
 import { rpc, supabase } from '../supabase';
+import { PhoneField } from './Call';
+import { Permissions } from './Setup';
 import type { Contact, Controls, Profile } from '../types';
 import { Btn, C, Chips, Field, Head, Item, LangPick, ltr, page, Pick, Row, T, Toggle } from '../ui';
 import { type Family, kidsOf } from '../useFamily';
 
-export type SettingsPage = 'menu' | 'safety' | 'contacts' | 'places' | 'invite' | 'watchers' | 'reconnect';
+export type SettingsPage = 'menu' | 'safety' | 'contacts' | 'places' | 'invite' | 'watchers' | 'reconnect' | 'phone' | 'permissions';
 type P = { start: SettingsPage; me: Profile; data: Family; reload: () => Promise<void>; childId?: string; setChildId: (id: string) => void };
 export function Settings({ start, me, data, reload, childId, setChildId }: P) {
   useLang();
@@ -28,10 +30,15 @@ export function Settings({ start, me, data, reload, childId, setChildId }: P) {
   const contacts = data.contacts.filter((c) => c.child_id === (me.role === 'child' ? me.id : kid?.id));
   const onOff = (v?: boolean) => (v ? tr('On', 'آن', 'On') : tr('Off', 'بند', 'Band'));
 
+  const crashOn = me.role === 'child' && (controls?.crash_level ?? 0) > 0;
+  if (at === 'permissions') return <Permissions child={me.role === 'child'} crashOn={crashOn} back={() => setAt('menu')} />;
+  const permissions = <Item title={tr('Permissions', 'اجازتیں', 'Ijazatein')} sub={tr('Notifications, microphone and more', 'اطلاعات، مائیک وغیرہ', 'Notifications, mic waghera')} onPress={() => setAt('permissions')} />;
+
   if (me.role === 'helper') return (
     <ScrollView>
       <Head title={tr('Settings', 'سیٹنگز', 'Settings')} />
       {lang}
+      {permissions}
       <Item title={tr('Looking out for', 'جن کا خیال رکھنا ہے', 'Jin ka khayal rakhna hai')} sub={kidsOf(me, data).map((k) => k.name).join(', ') || tr('Ask a parent to choose', 'امی ابو سے چننے کو کہیں', 'Ammi Abbu se chunne ko kahein')} />
       <Item title={tr('Log out', 'لاگ آؤٹ', 'Logout')} onPress={() => { supabase.auth.signOut(); }} />
     </ScrollView>
@@ -40,6 +47,7 @@ export function Settings({ start, me, data, reload, childId, setChildId }: P) {
     <ScrollView>
       <Head title={tr('Settings', 'سیٹنگز', 'Settings')} />
       {lang}
+      {permissions}
       {controls && <>
         <Item title={tr('Location', 'لوکیشن', 'Location')} sub={controls.location_always !== false ? tr('Your parents can see it at any time', 'امی ابو کسی بھی وقت دیکھ سکتے ہیں', 'Ammi Abbu kisi bhi waqt dekh sakte hain') : tr('On trips and when your parents ask', 'سفر میں اور پوچھنے پر', 'Safar mein aur poochne par')} right={<T bold>{onOff(controls.location_on)}</T>} />
         <Item title={tr('Accident detection', 'حادثے کی پہچان', 'Accident detection')} sub={!crashStatus() ? tr('Not available on this phone', 'اس فون پر یہ سہولت نہیں', 'Is phone par yeh sahulat nahi') : controls.crash_always ? tr('All the time', 'ہر وقت', 'Har waqt') : tr('While riding', 'سواری میں', 'Sawari mein')} right={<T bold>{onOff(controls.crash_level > 0 && !!crashStatus())}</T>} />
@@ -56,6 +64,7 @@ export function Settings({ start, me, data, reload, childId, setChildId }: P) {
     <Code role="child" label={tr('Code for a child', 'بچے کے لیے کوڈ', 'Bachay ke liye code')} /><Code role="parent" label={tr('Code for a parent', 'امی یا ابو کے لیے کوڈ', 'Ammi ya Abbu ke liye code')} />
     <Code role="helper" label={tr('Code for a grown-up sibling or relative', 'بڑے بھائی بہن یا رشتہ دار کے لیے کوڈ', 'Baray bhai behan ya rishtedar ke liye code')} />
   </View></Sub>;
+  if (at === 'phone') return <Sub title={tr('My number', 'میرا نمبر', 'Mera number')} back={back}><View style={page}><T>{tr('Your children call you on this number, by SIM or WhatsApp.', 'بچے سم یا WhatsApp سے اسی نمبر پر کال کریں گے۔', 'Bachay SIM ya WhatsApp se isi number par call karenge.')}</T><PhoneField user={data.people.find((p) => p.id === me.id) ?? me} reload={async () => { await reload(); back(); }} /></View></Sub>;
   if (kid && at === 'reconnect') return <Sub title={tr(`Connect ${kid.name} again`, `${kid.name} کو دوبارہ جوڑیں`, `${kid.name} ko dobara jorein`)} back={back}><View style={page}>
     <T>{tr(`Use this if the app was removed from ${kid.name}'s phone, or the phone is new. Settings, contacts and history stay.`, `${kid.name} کے فون سے ایپ ہٹ گئی ہو یا فون نیا ہو تو یہ کریں۔ سیٹنگز، رابطے اور پرانی باتیں رہیں گی۔`, `${kid.name} ke phone se app hat gayi ho ya phone naya ho to yeh karein. Settings, contacts aur purani batein rahengi.`)}</T>
     <T>{tr('On that phone, open the app, choose “Son or daughter” and enter this code.', 'اس فون پر ایپ کھولیں، “بیٹا یا بیٹی” چنیں اور یہ کوڈ لکھیں۔', 'Us phone par app kholein, “Beta ya beti” chunein aur yeh code likhein.')}</T>
@@ -79,6 +88,8 @@ export function Settings({ start, me, data, reload, childId, setChildId }: P) {
       <Item title={tr('Home and school', 'گھر اور اسکول', 'Ghar aur school')} sub={data.places.map((p) => p.name).join(', ') || tr('Know when they arrive and leave', 'پہنچنے اور نکلنے کی خبر', 'Pohanchne aur nikalne ki khabar')} onPress={() => setAt('places')} />
       <Item title={tr('Connect a phone', 'فون جوڑیں', 'Phone jorein')} sub={tr('Another child or parent', 'ایک اور بچہ، یا امی ابو', 'Aik aur bacha, ya Ammi Abbu')} onPress={() => setAt('invite')} />
       {kid && <Item title={tr(`Connect ${kid.name} again`, `${kid.name} کو دوبارہ جوڑیں`, `${kid.name} ko dobara jorein`)} sub={tr('App removed or new phone', 'ایپ ہٹ گئی یا فون نیا ہے', 'App hat gayi ya phone naya hai')} onPress={() => setAt('reconnect')} />}
+      <Item title={tr('My number', 'میرا نمبر', 'Mera number')} sub={(() => { const n = data.people.find((p) => p.id === me.id)?.phone; return n ? ltr(n) : tr('So your children can call you', 'تاکہ بچے آپ کو کال کر سکیں', 'Taake bachay aap ko call kar sakein'); })()} onPress={() => setAt('phone')} />
+      {permissions}
       {lang}
       {kid && <Item title={tr(`Remove ${kid.name}`, `${kid.name} کو ہٹائیں`, `${kid.name} ko hatayein`)} onPress={remove} />}
       <Item title={tr('Log out', 'لاگ آؤٹ', 'Logout')} onPress={() => { supabase.auth.signOut(); }} />

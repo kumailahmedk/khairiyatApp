@@ -17,7 +17,7 @@ export function span(m: number): string {
 }
 
 /** Shows one thing at a time: a question from home, or the trip, or "where are you going?". */
-export function Child({ me, data, now, reload }: { me: Profile; data: Family; now: number; reload: () => Promise<void> }) {
+export function Child({ me, data, now, reload, call }: { call: () => void; me: Profile; data: Family; now: number; reload: () => Promise<void> }) {
   const [other, setOther] = useState<string | null>(null);
   const [going, setGoing] = useState<string | null>(null); // chosen place, waiting for "when will you be back?"
   const [again2, setAgain2] = useState(false);
@@ -43,7 +43,10 @@ export function Child({ me, data, now, reload }: { me: Profile; data: Family; no
   const choose = (to: string) => (isHome(to) ? go(to) : setGoing(to));
   const arrived = tr('I have arrived', 'پہنچ گیا', 'Pohanch gaya'), later = tr('10 more minutes', '10 منٹ اور', '10 minute aur');
 
-  const sos = <View style={{ paddingHorizontal: 22, paddingVertical: 12 }}><Btn kind="danger" icon="help" label={tr('I need help', 'مدد چاہیے', 'Madad chahiye')} onPress={() => { startAlarm('manual', 5); }} /></View>;
+  const sos = <View style={{ paddingHorizontal: 22, paddingVertical: 12, gap: 10 }}>
+    <Btn icon="phone" label={tr('Call home', 'گھر کال کرو', 'Ghar call karo')} onPress={call} />
+    <Row><Btn flex kind="danger" icon="help" label={tr('Help', 'مدد', 'Madad')} onPress={() => { startAlarm('manual', 5); }} /><Btn flex kind="danger" icon="mic" label={tr('Send voice', 'آواز بھیجو', 'Awaz bhejo')} onPress={() => { startAlarm('manual', 10, undefined, true); }} /></Row>
+  </View>;
   if (answered && next) return <View style={{ flex: 1 }}><View style={{ flex: 1 }}><Setup key={next} need={next} left={needs.length} check={check} skip={skip} /></View>{sos}</View>;
 
   let body;

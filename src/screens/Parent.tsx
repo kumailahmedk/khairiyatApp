@@ -85,7 +85,7 @@ function status(kid: Profile, trip: Trip | undefined, last: Ev | undefined, now:
 }
 
 /** For parents, and for a sibling or helper a parent has chosen (they get no settings here). */
-export function Parent({ me, data, now, reload, childId, setChildId, open, news, read, chat }: { news: Msg[]; read: (m: Msg) => void; chat: (id: string) => void; me: Profile; open: (p: SettingsPage) => void; data: Family; now: number; reload: () => Promise<void>; childId?: string; setChildId: (id: string) => void }) {
+export function Parent({ me, data, now, reload, childId, setChildId, open, news, read, chat, call }: { call: (p: Profile) => void; news: Msg[]; read: (m: Msg) => void; chat: (id: string) => void; me: Profile; open: (p: SettingsPage) => void; data: Family; now: number; reload: () => Promise<void>; childId?: string; setChildId: (id: string) => void }) {
   const ur = useUrdu();
   const [found, setFound] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState(false);
@@ -119,12 +119,15 @@ export function Parent({ me, data, now, reload, childId, setChildId, open, news,
   const outingOf = (id: string) => data.outings.find((o) => o.user_id === id);
   const address = useAddress(listing ? undefined : locOf(kid?.id));
   const see = (k: Profile) => status(k, data.trips.find((t) => t.user_id === k.id), data.events.find((e) => e.user_id === k.id && ['arrived', 'place_in', 'place_out'].includes(e.kind)), now, locOf(k.id), data.places, outingOf(k.id));
+  // Whoever needs a look comes first.
+  const sorted = kids.map((k) => ({ k, st: see(k) })).sort((a, b) => Number(b.st.tone === 'look') - Number(a.st.tone === 'look')), troubled = sorted.filter((x) => x.st.tone === 'look').length;
   if (listing) return (
     <ScrollView>
       <Head title={parent ? tr('My children', 'میرے بچے', 'Mere bachay') : tr('Looking out for', 'جن کا خیال رکھنا ہے', 'Jin ka khayal rakhna hai')} />
       <View style={{ paddingHorizontal: 16, paddingBottom: 24, gap: 12 }}>
+        <T mute>{troubled ? tr(`${kids.length - troubled} fine, ${troubled} to look at`, `${kids.length - troubled} ٹھیک ہیں، ${troubled} پر دھیان دیں`, `${kids.length - troubled} theek hain, ${troubled} par dhyan dein`) : tr('All is well', 'سب ٹھیک ہیں', 'Sab theek hain')}</T>
         {fresh}
-        {kids.map((k) => <KidCard key={k.id} places={data.places} kid={k} st={see(k)} outing={outingOf(k.id)} loc={locOf(k.id)} now={now} onPress={() => { setChildId(k.id); setInside(true); }} />)}
+        {sorted.map(({ k, st }) => <KidCard key={k.id} places={data.places} kid={k} st={st} outing={outingOf(k.id)} loc={locOf(k.id)} now={now} onPress={() => { setChildId(k.id); setInside(true); }} />)}
         {add}
       </View>
     </ScrollView>
@@ -163,6 +166,7 @@ export function Parent({ me, data, now, reload, childId, setChildId, open, news,
         </View>}
         <Btn kind="main" icon="ask" label={waiting ? tr('Asked. Waiting for a reply.', 'پوچھ لیا، جواب کا انتظار', 'Pooch liya, jawab ka intezar') : tr('Where are you?', 'بیٹا، کہاں ہو؟', 'Beta, kahan ho?')} disabled={waiting}
           onPress={async () => { const sent = await rpc<boolean>('ask', { p_child: kid.id }); if (!sent) Alert.alert(tr('You asked a moment ago', 'ابھی ابھی پوچھا گیا ہے', 'Abhi abhi poocha gaya hai')); await reload(); }} />
+        <Btn icon="phone" label={tr(`Call ${kid.name}`, `${kid.name} کو کال کریں`, `${kid.name} ko call karein`)} onPress={() => call(kid)} />
         {!out && <Btn icon="clock" label={waitingBack ? tr('Asked. Waiting for a reply.', 'پوچھ لیا، جواب کا انتظار', 'Pooch liya, jawab ka intezar') : tr('When will you be back?', 'کب واپس آؤ گے؟', 'Kab wapas aaoge?')} disabled={waitingBack}
           onPress={async () => { await rpc('ask_back', { p_child: kid.id }); await reload(); }} />}
         {loc && <View style={{ backgroundColor: C.soft, borderRadius: 18, padding: 16, gap: 10 }}>

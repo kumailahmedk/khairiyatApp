@@ -44,6 +44,6 @@ else
   if [ -n "$KEY" ]; then printf 'EXPO_PUBLIC_SUPABASE_URL=https://%s.supabase.co\nEXPO_PUBLIC_SUPABASE_KEY=%s\n' "$REF" "$KEY" > .env; echo ".env ban gayi."
   else echo "Key nahi mili. .env.example ko .env naam se copy karein aur dashboard > API Keys se publishable key daalein."; fi
 fi
-echo; echo "Check: neeche do jobs nazar aani chahiyein"
+echo; echo "Check: neeche teen jobs nazar aani chahiyein"
 sb db query --remote="$REF" --read-only "select jobname, active from cron.job where jobname like 'khairiyat%'"
 echo "Supabase tayyar hai."

@@ -115,3 +115,14 @@ GPS ke rules `src/policy.ts` mein, sensor ke `Safety.kt` mein hain.
 - [ ] Play Console mein SMS permission ka declaration form
 - [ ] Account aur data delete ka button, privacy policy (Play Store ke liye zaroori)
 - [ ] App icon, iPhone par accident detection
+
+## Calls aur awaz wala alert
+
+- **App se call**: WebRTC, awaz seedhi phone se phone (encrypted). Server sirf jorta hai (`calls` table). Seedha raasta na mile (kuch mobile networks par) to awaz Supabase Realtime ke zariye jati hai: 5 messages har second, aam phone call jaisi quality.
+- App band ho to ghanti push se aati hai. iPhone par is ke liye paid Apple team chahiye.
+- **Awaz bhejo**: 10 second ki recording, alert ke saath. `voices` table, 30 din baad delete.
+- Naye sounds ke liye `supabase:setup` dobara chalana zaroori hai (push function badla hai).
+
+## SMS ki ijazat nahi mil rahi
+
+Phone USB se lagayein (USB debugging on) aur `bash install-phone.sh` chalayein. App purani ke upar install hoti hai aur SMS allow ho jata hai.
