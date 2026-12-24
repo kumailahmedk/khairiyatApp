@@ -21,6 +21,12 @@ export function Auth({ signedIn, onDone }: { signedIn: boolean; onDone: () => Pr
     await rpc('join_family', { p_code: code, p_name: name.trim(), p_birth_year: Number(year) });
     await onDone();
   };
+  // A code for a child who was here before brings everything back at once. Any other code goes on to the name.
+  const codeNext = async () => {
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) { const { error } = await supabase.auth.signInAnonymously(); if (error) throw error; }
+    if (await rpc<boolean>('reconnect', { p_code: code })) await onDone(); else setStep('about');
+  };
   const login = async () => {
     const r = isNew ? await supabase.auth.signUp({ email: email.trim(), password }) : await supabase.auth.signInWithPassword({ email: email.trim(), password });
     if (r.error) throw r.error;
@@ -59,7 +65,7 @@ export function Auth({ signedIn, onDone }: { signedIn: boolean; onDone: () => Pr
       <ScrollView contentContainerStyle={page} keyboardShouldPersistTaps="handled">
         {step === 'code' && <>
           {codeField}
-          <Btn kind="main" label={tr('Next', 'آگے', 'Aage')} disabled={code.trim().length !== 8} onPress={() => setStep('about')} />
+          <Btn kind="main" label={tr('Next', 'آگے', 'Aage')} disabled={code.trim().length !== 8} onPress={codeNext} />
         </>}
         {step === 'about' && <>
           <Field label={tr('Name', 'نام', 'Naam')} value={name} onChangeText={setName} maxLength={40} />

@@ -10,7 +10,7 @@ import type { Contact, Controls, Profile } from '../types';
 import { Btn, C, Chips, Field, Head, Item, LangPick, ltr, page, Pick, Row, T, Toggle } from '../ui';
 import { type Family, kidsOf } from '../useFamily';
 
-export type SettingsPage = 'menu' | 'safety' | 'contacts' | 'places' | 'invite' | 'watchers';
+export type SettingsPage = 'menu' | 'safety' | 'contacts' | 'places' | 'invite' | 'watchers' | 'reconnect';
 type P = { start: SettingsPage; me: Profile; data: Family; reload: () => Promise<void>; childId?: string; setChildId: (id: string) => void };
 export function Settings({ start, me, data, reload, childId, setChildId }: P) {
   useLang();
@@ -56,6 +56,11 @@ export function Settings({ start, me, data, reload, childId, setChildId }: P) {
     <Code role="child" label={tr('Code for a child', 'بچے کے لیے کوڈ', 'Bachay ke liye code')} /><Code role="parent" label={tr('Code for a parent', 'امی یا ابو کے لیے کوڈ', 'Ammi ya Abbu ke liye code')} />
     <Code role="helper" label={tr('Code for a grown-up sibling or relative', 'بڑے بھائی بہن یا رشتہ دار کے لیے کوڈ', 'Baray bhai behan ya rishtedar ke liye code')} />
   </View></Sub>;
+  if (kid && at === 'reconnect') return <Sub title={tr(`Connect ${kid.name} again`, `${kid.name} کو دوبارہ جوڑیں`, `${kid.name} ko dobara jorein`)} back={back}><View style={page}>
+    <T>{tr(`Use this if the app was removed from ${kid.name}'s phone, or the phone is new. Settings, contacts and history stay.`, `${kid.name} کے فون سے ایپ ہٹ گئی ہو یا فون نیا ہو تو یہ کریں۔ سیٹنگز، رابطے اور پرانی باتیں رہیں گی۔`, `${kid.name} ke phone se app hat gayi ho ya phone naya ho to yeh karein. Settings, contacts aur purani batein rahengi.`)}</T>
+    <T>{tr('On that phone, open the app, choose “Son or daughter” and enter this code.', 'اس فون پر ایپ کھولیں، “بیٹا یا بیٹی” چنیں اور یہ کوڈ لکھیں۔', 'Us phone par app kholein, “Beta ya beti” chunein aur yeh code likhein.')}</T>
+    <Code now key={kid.id} role="child" child={kid.id} label={tr(`Code for ${kid.name}`, `${kid.name} کا کوڈ`, `${kid.name} ka code`)} />
+  </View></Sub>;
   if (kid && at === 'watchers') return <Sub title={tr(`Who looks out for ${kid.name}`, `${kid.name} کا خیال کون رکھے`, `${kid.name} ka khayal kaun rakhe`)} back={back}><Watchers key={kid.id} kid={kid} data={data} reload={reload} toInvite={() => setAt('invite')} /></Sub>;
   if (at === 'places') return <Sub title={tr('Home and school', 'گھر اور اسکول', 'Ghar aur school')} back={back}><Places data={data} reload={reload} /></Sub>;
   if (kid && at === 'safety') return <Sub title={tr(`Keep ${kid.name} safe`, `${kid.name} کی حفاظت`, `${kid.name} ki hifazat`)} back={back}><Safety key={kid.id} kid={kid} c={controls} reload={reload} /></Sub>;
@@ -73,6 +78,7 @@ export function Settings({ start, me, data, reload, childId, setChildId }: P) {
       {kid && <Item title={tr(`Who looks out for ${kid.name}`, `${kid.name} کا خیال کون رکھے`, `${kid.name} ka khayal kaun rakhe`)} sub={data.watchers.filter((w) => w.child_id === kid.id).map((w) => name(w.watcher_id)).join(', ') || tr('A brother or sister can help you', 'بڑا بھائی یا بہن مدد کر سکتا ہے', 'Bara bhai ya behan madad kar sakta hai')} onPress={() => setAt('watchers')} />}
       <Item title={tr('Home and school', 'گھر اور اسکول', 'Ghar aur school')} sub={data.places.map((p) => p.name).join(', ') || tr('Know when they arrive and leave', 'پہنچنے اور نکلنے کی خبر', 'Pohanchne aur nikalne ki khabar')} onPress={() => setAt('places')} />
       <Item title={tr('Connect a phone', 'فون جوڑیں', 'Phone jorein')} sub={tr('Another child or parent', 'ایک اور بچہ، یا امی ابو', 'Aik aur bacha, ya Ammi Abbu')} onPress={() => setAt('invite')} />
+      {kid && <Item title={tr(`Connect ${kid.name} again`, `${kid.name} کو دوبارہ جوڑیں`, `${kid.name} ko dobara jorein`)} sub={tr('App removed or new phone', 'ایپ ہٹ گئی یا فون نیا ہے', 'App hat gayi ya phone naya hai')} onPress={() => setAt('reconnect')} />}
       {lang}
       {kid && <Item title={tr(`Remove ${kid.name}`, `${kid.name} کو ہٹائیں`, `${kid.name} ko hatayein`)} onPress={remove} />}
       <Item title={tr('Log out', 'لاگ آؤٹ', 'Logout')} onPress={() => { supabase.auth.signOut(); }} />
@@ -187,9 +193,12 @@ function Places({ data, reload }: { data: Family; reload: () => Promise<void> })
   );
 }
 
-export function Code({ role, label }: { role: 'child' | 'parent' | 'helper'; label: string }) {
+/** `now` shows the code at once. If that fails, the button is there to try again. */
+export function Code({ role, label, child, now }: { child?: string; now?: boolean; role: 'child' | 'parent' | 'helper'; label: string }) {
   const [code, setCode] = useState('');
-  if (!code) return <Btn kind="main" label={label} onPress={async () => setCode(await rpc<string>('create_invite', { p_role: role }))} />;
+  const get = async () => setCode(child ? await rpc<string>('create_reconnect', { p_child: child }) : await rpc<string>('create_invite', { p_role: role }));
+  useEffect(() => { if (now) get().catch((e) => console.warn('code', e)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!code) return <Btn kind="main" label={label} onPress={get} />;
   const share = () => Share.share({ message: role === 'child'
     ? tr(`Open the Khairiyat app, choose “Son or daughter” and enter this code: ${code}`, `خیریت ایپ کھولو، “بیٹا یا بیٹی” چنو اور یہ کوڈ لکھو: ${code}`, `Khairiyat app kholo, “Beta ya beti” chuno aur yeh code likho: ${code}`)
     : tr(`Open the Khairiyat app, choose “Parent or other grown-up”, create an account, tap “Someone at home already uses the app” and enter this code: ${code}`, `خیریت ایپ کھولیں، “امی، ابو یا کوئی اور بڑا” چنیں، اکاؤنٹ بنائیں، “گھر میں کوئی پہلے سے ایپ چلا رہا ہے” دبائیں اور یہ کوڈ لکھیں: ${code}`, `Khairiyat app kholein, “Ammi, Abbu ya koi aur bara” chunein, account banayein, “Ghar mein koi pehle se app chala raha hai” dabayein aur yeh code likhein: ${code}`) });

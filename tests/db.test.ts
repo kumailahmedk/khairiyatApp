@@ -28,7 +28,7 @@ before(async () => {
     grant usage on schema auth, public to anon, authenticated, service_role;
     alter default privileges in schema public grant all on tables to anon, authenticated;
     alter default privileges in schema public grant execute on functions to anon, authenticated;`);
-  for (const f of ['001_init', '003_sms', '005_background', '006_languages', '007_phone_can_detect', '008_location_any_time', '009_back_by', '011_watchers', '012_ask_when_back', '013_whatsapp']) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
+  for (const f of ['001_init', '003_sms', '005_background', '006_languages', '007_phone_can_detect', '008_location_any_time', '009_back_by', '011_watchers', '012_ask_when_back', '013_whatsapp', '014_reconnect']) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
   for (const u of [MOM, KID, SIS, STRANGER, DAD]) await db.query('insert into auth.users values ($1)', [u]);
   await as(MOM, `select create_family('Ghar','Ammi')`);
   await as(STRANGER, `select create_family('X','Stranger')`);
@@ -298,4 +298,22 @@ test('at 18 the parent lock and location end', async () => {
   await db.query(`update profiles set birth_year=extract(year from now())::int-18 where id=$1`, [SIS]);
   await denied(as(MOM, `select set_controls($1,true,2,true)`, [SIS]));
   await denied(as(SIS, `select add_locations('[]')`));
+});
+
+// Last, because the child's id changes.
+test('a child who lost the app comes back as the same child', async () => {
+  const NEW = id(12), OTHER = id(13); for (const u of [NEW, OTHER]) await db.query('insert into auth.users values ($1)', [u]);
+  await denied(as(KID, 'select create_reconnect($1)', [KID])); await denied(as(STRANGER, 'select create_reconnect($1)', [KID]));
+  await as(MOM, 'select set_controls($1,true,3,true)', [KID]);
+  const count = async (u: string) => ({ c: (await one('select count(*)::int n from contacts where child_id=$1', [u])).n, m: (await one('select count(*)::int n from messages where $1 in (from_id,to_id)', [u])).n, e: (await one('select count(*)::int n from events where user_id=$1', [u])).n });
+  const before = await count(KID); assert.ok(before.c > 0 && before.m > 0 && before.e > 0);
+  const code = (await as(MOM, 'select create_reconnect($1) c', [KID]))[0].c;
+  assert.equal((await as(NEW, 'select reconnect($1) x', [await invite('child')], true))[0].x, false); // an ordinary code
+  assert.equal((await as(NEW, 'select reconnect($1) x', [code], true))[0].x, true);
+  assert.equal((await as(OTHER, 'select reconnect($1) x', [code], true))[0].x, false); // once only
+  const after = await count(NEW); assert.deepEqual({ ...after, e: after.e - 1 }, before);
+  assert.equal((await as(NEW, 'select crash_level l from controls'))[0].l, 3);
+  assert.equal((await as(MOM, `select * from profiles where name='Ali'`)).length, 1);
+  assert.equal((await as(KID, 'select * from profiles')).length, 0); // the old phone sees nothing
+  await denied(as(NEW, 'select set_controls($1,false,0,false)', [NEW]));
 });

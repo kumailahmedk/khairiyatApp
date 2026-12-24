@@ -117,7 +117,9 @@ export async function sync(): Promise<void> {
   if (!uid) return;
   await flush();
   const [me] = await rows<Profile>(supabase.from('profiles').select('*').eq('id', uid));
-  if (!me || me.role !== 'child') return;
+  // No profile any more: another phone took over as this child.
+  if (!me) return stopAll();
+  if (me.role !== 'child') return;
   if (!me.family_id) return stopAll();
   await sendWaitingSms();
   const [controls, trips, sos, places, asks, contacts, parents, outings] = await Promise.all([

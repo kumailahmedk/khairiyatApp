@@ -80,6 +80,7 @@ export function Parent({ me, data, now, reload, childId, setChildId, open }: { m
   const [askedBack, setAskedBack] = useState<Record<string, number>>({});
   const [found, setFound] = useState<Record<string, number>>({});
   const [all, setAll] = useState(false);
+  const [adding, setAdding] = useState(false);
   const kids = kidsOf(me, data), parent = me.role === 'parent';
   const [inside, setInside] = useState(false);
   const many = kids.length > 1, listing = many && !inside;
@@ -89,6 +90,10 @@ export function Parent({ me, data, now, reload, childId, setChildId, open }: { m
     return () => s.remove();
   }, [many, inside]);
   const kid = kids.find((k) => k.id === childId) ?? kids[0];
+  useEffect(() => setAdding(false), [kids.length]); // the new child is here
+  const add = parent && (adding
+    ? <View style={{ gap: 10 }}><T>{tr('On the new phone, choose “Son or daughter” and enter this code.', 'نئے فون پر “بیٹا یا بیٹی” چنیں اور یہ کوڈ لکھیں۔', 'Naye phone par “Beta ya beti” chunein aur yeh code likhein.')}</T><Code now role="child" label={tr('Code for another child', 'دوسرے بچے کا کوڈ', 'Doosray bachay ka code')} /></View>
+    : <Btn label={tr('Add another child', 'ایک اور بچہ شامل کریں', 'Aik aur bacha shamil karein')} onPress={() => setAdding(true)} />);
   const locOf = (id?: string) => data.locations.find((l) => l.user_id === id);
   const outingOf = (id: string) => data.outings.find((o) => o.user_id === id);
   const address = useAddress(listing ? undefined : locOf(kid?.id));
@@ -98,6 +103,7 @@ export function Parent({ me, data, now, reload, childId, setChildId, open }: { m
       <Head title={parent ? tr('My children', 'میرے بچے', 'Mere bachay') : tr('Looking out for', 'جن کا خیال رکھنا ہے', 'Jin ka khayal rakhna hai')} />
       <View style={{ paddingHorizontal: 16, paddingBottom: 24, gap: 12 }}>
         {kids.map((k) => <KidCard key={k.id} kid={k} st={see(k)} outing={outingOf(k.id)} loc={locOf(k.id)} now={now} onPress={() => { setChildId(k.id); setInside(true); }} />)}
+        {add}
       </View>
     </ScrollView>
   );
@@ -152,6 +158,8 @@ export function Parent({ me, data, now, reload, childId, setChildId, open }: { m
           {events.slice(0, all ? 20 : 3).map((e) => <View key={e.id} style={{ flexDirection: ur ? 'row-reverse' : 'row', gap: 14 }}><T mute style={{ width: 82 }}>{time(e.at)}</T><T style={{ flex: 1 }}>{eventText(e.kind, kid.name, e.detail)}</T></View>)}
           {events.length > 3 && !all && <Btn kind="plain" label={tr('Show older', 'پرانی خبریں', 'Purani khabrein')} onPress={() => setAll(true)} />}
         </View>}
+        {parent && <Btn icon="phone" label={tr(`${kid.name}'s code, to log in again`, `${kid.name} کا کوڈ، دوبارہ لاگ اِن کے لیے`, `${kid.name} ka code, dobara login ke liye`)} onPress={() => open('reconnect')} />}
+        {!many && add}
       </View>
     </ScrollView>
   );

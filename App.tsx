@@ -29,9 +29,10 @@ export default function App() {
   const [uid, setUid] = useState<string | null | undefined>(undefined);
   const [me, setMe] = useState<Profile | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
+  const [anon, setAnon] = useState(false); // a child's session has no email
   useEffect(() => {
-    languageReady.then(() => supabase.auth.getSession()).then(({ data }) => setUid(data.session?.user.id ?? null));
-    const { data } = supabase.auth.onAuthStateChange((e, s) => { if (e !== 'INITIAL_SESSION') setUid(s?.user.id ?? null); });
+    languageReady.then(() => supabase.auth.getSession()).then(({ data }) => { setAnon(!!data.session?.user.is_anonymous); setUid(data.session?.user.id ?? null); });
+    const { data } = supabase.auth.onAuthStateChange((e, s) => { if (e === 'INITIAL_SESSION') return; setAnon(!!s?.user.is_anonymous); setUid(s?.user.id ?? null); });
     return () => data.subscription.unsubscribe();
   }, []);
   const loadMe = useCallback(async () => {
@@ -48,9 +49,9 @@ export default function App() {
       <SafeAreaView edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: C.white }}>
         {!configured ? <Message text={tr('Add your Supabase URL and key to the .env file. See README.', '.env فائل میں Supabase URL اور key ڈالیں۔ README دیکھیں۔', '.env file mein Supabase URL aur key daalein. README dekhein.')} />
           : failed && !me ? <Message text={tr('No internet', 'انٹرنیٹ نہیں ملا', 'Internet nahi mila')} retry={loadMe} />
-          : uid === undefined || (uid && me === undefined) ? <ActivityIndicator style={{ flex: 1 }} color={C.brand} size="large" />
+          : uid === undefined || (uid && !anon && me === undefined) ? <ActivityIndicator style={{ flex: 1 }} color={C.brand} size="large" />
           : uid && me?.family_id ? <Home key={me.id} me={me} />
-          : <Auth key={uid ?? 'out'} signedIn={!!uid} onDone={loadMe} />}
+          : <Auth signedIn={!!uid && !anon} key={uid && !anon ? uid : 'out'} onDone={loadMe} />}
       </SafeAreaView>
     </SafeAreaProvider>
   );

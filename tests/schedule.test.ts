@@ -21,7 +21,7 @@ test('checks and sender are separate, and the sender waits for its secrets', asy
     await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8').replace(/create extension[^;]*;/g, ''));
     seen.push(await ran());
   }
-  assert.deepEqual(seen, ['RAN::END', 'RAN:001:END', 'RAN:001 002:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END']);
+  assert.deepEqual(seen, ['RAN::END', 'RAN:001:END', 'RAN:001 002:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END']);
   await db.exec('grant update on controls to authenticated'); // an unfinished or changed 001 must stop the setup
   assert.match(await ran(), /999/);
   const jobs = (await db.query<any>('select * from cron.job order by jobname')).rows;
