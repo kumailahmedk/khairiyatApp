@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { distance, gpsPlan, placeAt, normalizePhone, tripProgress } from '../src/policy';
+import { nearest, outdated, unread, waitingFor, distance, gpsPlan, placeAt, normalizePhone, tripProgress } from '../src/policy';
 
 const base = { trip: false, sos: false, locationOn: true, always: false, battery: 80, charging: false };
 test('no trip means no GPS', () => assert.equal(gpsPlan(base), null));
@@ -27,3 +27,22 @@ test('Pakistani numbers', () => {
   assert.equal(normalizePhone('123'), null);
 });
 test('progress never reaches the end by itself', () => assert.equal(tripProgress('2026-01-01T00:00:00Z', '2026-01-01T00:10:00Z', Date.parse('2026-01-01T09:00:00Z')), 0.95));
+test('a reply is news until it is read, and ends the waiting', () => {
+  const at = (min: number) => new Date(Date.parse('2026-12-24T10:00:00Z') + min * 60_000).toISOString(), now = Date.parse(at(1.5));
+  const m = (id: string, from_id: string, to_id: string | null, kind: 'text' | 'ask', body: string, min: number) => ({ id, from_id, to_id, kind, body, at: at(min) });
+  const ask = m('1', 'mom', 'ali', 'ask', 'Beta, kahan ho?', 0), reply = m('2', 'ali', 'mom', 'text', 'Raste mein hoon', 1), all = m('3', 'ali', null, 'text', 'Salam', 0.5);
+  assert.equal(waitingFor([ask], 'mom', 'ali', false, now), true);
+  assert.equal(waitingFor([ask], 'mom', 'ali', true, now), false);
+  assert.equal(waitingFor([reply, ask], 'mom', 'ali', false, now), false);
+  assert.equal(waitingFor([ask], 'mom', 'ali', false, Date.parse(at(3))), false);
+  assert.deepEqual(unread([ask, all, reply], 'mom', {}, now).map((x) => x.id), ['2', '3']);
+  assert.deepEqual(unread([ask, all, reply], 'mom', { ali: at(1) }, now).map((x) => x.id), ['3']);
+  assert.deepEqual(unread([ask, all, reply], 'mom', {}, now + 90_000_000), []);
+  const p = (name: string, lat: number) => ({ id: name, name, lat, lng: 67, radius: 150 });
+  assert.equal(nearest({ lat: 24.861, lng: 67 }, [p('School', 24.9), p('Ghar', 24.86)])?.name, 'Ghar');
+});
+test('asks only for places that are old and may be seen', () => {
+  const now = Date.parse('2026-12-24T10:00:00Z'), c = (child_id: string, location_on = true, location_always = true) => ({ child_id, location_on, location_always });
+  const l = (user_id: string, min: number) => ({ user_id, at: new Date(now - min * 60_000).toISOString() });
+  assert.deepEqual(outdated(['a', 'b', 'c', 'd', 'e'], [c('a'), c('b'), c('c', false), c('d', true, false), c('e')], [l('a', 1), l('b', 5), l('c', 9), l('d', 9)], now), ['b', 'e']);
+});

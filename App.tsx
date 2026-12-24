@@ -1,6 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { registerBackground, sync } from './src/background';
@@ -15,7 +15,9 @@ import { Settings, type SettingsPage } from './src/screens/Settings';
 import { configured, rows, rpc, supabase } from './src/supabase';
 import type { Profile } from './src/types';
 import { Btn, C, Head, Icon, type IconName, page, T } from './src/ui';
+import { unread } from './src/policy';
 import { kidsOf, useFamily } from './src/useFamily';
+import { useSeen } from './src/useSeen';
 
 async function savePushToken() {
   const p = await Notifications.requestPermissionsAsync();
@@ -64,9 +66,14 @@ function Home({ me }: { me: Profile }) {
   const lang = useLang();
   const [tab, setTab] = useState<Tab>('home'), [start, setStart] = useState<SettingsPage>('menu');
   const [childId, setChildId] = useState<string>();
+  const { seen, mark } = useSeen(me.id);
+  const [talk, setTalk] = useState<string>();
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
   useEffect(() => { registerBackground(me.role).then(savePushToken).catch((e) => console.warn('setup', e)); }, [me.role]);
+  const news = useMemo(() => (seen ? unread(data.messages, me.id, seen, now) : []), [data.messages, me.id, seen, now]);
+  // A push that arrives while the app is open means something changed: show it at once.
+  useEffect(() => { const s = Notifications.addNotificationReceivedListener(() => { reload(); }); return () => s.remove(); }, [reload]);
   // Alerts from the server come in this person's language.
   useEffect(() => { rpc('set_lang', { p_lang: getLang() }).catch((e) => console.warn('lang', e)); }, [lang]);
   // When a parent changes a setting while the child has the app open, follow it at once.
@@ -98,17 +105,17 @@ function Home({ me }: { me: Profile }) {
     <View style={{ flex: 1 }}>
       {error && <T size="small" bold center style={{ backgroundColor: C.note, paddingTop: 40, paddingBottom: 6 }}>{tr('No internet. Showing older information.', 'انٹرنیٹ نہیں، پرانی معلومات دکھ رہی ہے', 'Internet nahi, purani maloomat dikh rahi hai')}</T>}
       <View style={{ flex: 1 }}>
-        {tab === 'chat' ? <Chat me={me} data={data} reload={reload} />
+        {tab === 'chat' ? <Chat start={talk} news={news} read={mark} me={me} data={data} reload={reload} />
           : tab === 'settings' ? <Settings start={start} me={me} data={data} reload={reload} childId={childId} setChildId={setChildId} />
           : tab === 'home' && me.role === 'child' ? <Child me={me} data={data} now={now} reload={reload} />
-          : <Parent me={me} open={(p) => { setStart(p); setTab('settings'); }} data={data} now={now} reload={reload} childId={childId} setChildId={setChildId} />}
+          : <Parent news={news} read={mark} chat={(id) => { setTalk(id); setTab('chat'); }} me={me} open={(p) => { setStart(p); setTab('settings'); }} data={data} now={now} reload={reload} childId={childId} setChildId={setChildId} />}
       </View>
       <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.line }} accessibilityRole="tablist">
         {tabs.map(([k, label, icon]) => {
           const color = tab === k ? C.brand : C.mute;
           return (
-            <Pressable key={k} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: tab === k }} onPress={() => { setStart('menu'); setTab(k); }} style={{ flex: 1, minHeight: 62, alignItems: 'center', justifyContent: 'center', gap: 2 }}>
-              <Icon name={icon} color={color} />
+            <Pressable key={k} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected: tab === k }} onPress={() => { setStart('menu'); setTalk(undefined); setTab(k); }} style={{ flex: 1, minHeight: 62, alignItems: 'center', justifyContent: 'center', gap: 2 }}>
+              <View><Icon name={icon} color={color} />{k === 'chat' && news.length > 0 && <View accessibilityLabel={tr('New message', 'نیا پیغام', 'Naya paigham')} style={{ position: 'absolute', top: -3, right: -6, width: 12, height: 12, borderRadius: 6, backgroundColor: C.brand, borderWidth: 2, borderColor: C.white }} />}</View>
               <T size="small" bold color={color}>{label}</T>
             </Pressable>
           );

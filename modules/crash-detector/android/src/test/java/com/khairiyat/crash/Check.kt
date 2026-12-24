@@ -22,5 +22,7 @@ fun main() {
     check(run(level, 60.0, road) == null) { "road $level" }
   }
   check(run(3, wave = bump)?.verdict == Verdict.BUMP)
+  check(tidyAddress("VXQ5+2J Block 5, Karachi, Karachi, Sindh 75300, Pakistan", "Pakistan", "Sindh") == "Block 5, Karachi")
+  check(tidyAddress("House 12, Street 4, F-7/2, Islamabad, Pakistan", "Pakistan", null) == "House 12, Street 4, F-7/2, Islamabad")
   println("CrashDetector: 13 checks passed")
 }

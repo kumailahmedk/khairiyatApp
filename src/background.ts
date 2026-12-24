@@ -29,10 +29,11 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TRIP, async ({ 
   if (error || !data?.locations?.length) return;
   const c = await getCache();
   await send('add_locations', { p_list: data.locations.map((l) => point(l, c?.sos ? 'sos' : c?.trip === false ? 'always' : 'trip')) });
+  await AsyncStorage.setItem('sent', String(Date.now()));
   if (c?.sos) await sendWaitingSms(); // works even if the push does not arrive
   // Between trips, use the same wake-up to pick up questions and settings. This works without push.
   if (c && !c.sos && !c.trip) await sync().catch((e) => console.warn('sync', e));
-  else await applyPlan(); // the battery may have crossed a limit
+  else { await applyPlan(); await sendBattery(await permissionsOk()).catch((e) => console.warn('battery', e)); } // the battery may have crossed a limit
 });
 TaskManager.defineTask<{ eventType: Location.GeofencingEventType; region: Location.LocationRegion }>(FENCE, async ({ data, error }) => {
   if (error || !data?.region.identifier) return;
@@ -102,10 +103,28 @@ async function setFences(places: Place[], on: boolean) {
   await AsyncStorage.setItem('fences', key);
 }
 
+async function sendBattery(ok: boolean) {
+  const level = await Battery.getBatteryLevelAsync();
+  await supabase.rpc('heartbeat', { p_battery: level < 0 ? null : Math.round(level * 100), p_permissions_ok: ok });
+}
+
+/** Battery and place travel together, so the parent never sees a new battery next to an old address. */
+async function sendPlace() {
+  if (Date.now() - Number((await AsyncStorage.getItem('sent')) ?? 0) < 90_000) return;
+  const l = (await Location.getLastKnownPositionAsync({ maxAge: 90_000, requiredAccuracy: 150 }))
+    ?? (await Promise.race([Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }), new Promise<null>((done) => setTimeout(() => done(null), 20_000))]));
+  if (!l) return;
+  await send('add_locations', { p_list: [point(l, 'always')] });
+  await AsyncStorage.setItem('sent', String(Date.now()));
+}
+
 /** One location for "kahan ho?". A fix under a minute old is reused instead of starting GPS. */
-async function answerAsk() {
+async function answerAsk(tell: boolean) {
   const l = (await Location.getLastKnownPositionAsync({ maxAge: 60_000, requiredAccuracy: 150 })) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
   await send('add_locations', { p_list: [point(l, 'ask')] });
+  await AsyncStorage.setItem('sent', String(Date.now()));
+  // While location is always on, the lasting "Khairiyat is on" notice already says so.
+  if (!tell) return;
   await languageReady;
   await Notifications.scheduleNotificationAsync({ content: { title: 'Khairiyat', body: tr('Your location was sent to your family', 'آپ کی لوکیشن گھر والوں کو بھیج دی گئی', 'Aap ki location ghar walon ko bhej di gayi') }, trigger: null });
 }
@@ -148,18 +167,18 @@ export async function sync(): Promise<void> {
   await applyPlan();
   if (ok) {
     await setFences(places, controls[0].location_on).catch((e) => console.warn('places', e));
-    if (fresh && controls[0].location_on) await answerAsk().catch((e) => console.warn('ask', e));
+    if (fresh && controls[0].location_on) await answerAsk(asked || controls[0].location_always === false).catch((e) => console.warn('ask', e));
   }
   // Without push set up, the question itself would not reach a closed app.
   if (asked && !Constants.expoConfig?.extra?.eas?.projectId && AppState.currentState !== 'active')
     await Notifications.scheduleNotificationAsync({ content: { title: 'Khairiyat', body: asks[0]?.body === 'back' ? tr('When will you be back?', 'کب واپس آؤ گے؟', 'Kab wapas aaoge?') : tr('Where are you?', 'بیٹا، کہاں ہو؟', 'Beta, kahan ho?'), sound: true }, trigger: Platform.OS === 'android' ? { channelId: 'urgent' } : null });
-  const level = await Battery.getBatteryLevelAsync();
-  await supabase.rpc('heartbeat', { p_battery: level < 0 ? null : Math.round(level * 100), p_permissions_ok: ok });
+  await sendBattery(ok);
+  if (ok && controls[0].location_on && controls[0].location_always !== false) await sendPlace().catch((e) => console.warn('place', e));
 }
 
 async function stopAll() {
   await childTimers();
-  await AsyncStorage.multiRemove(['state', 'fences', 'gps']);
+  await AsyncStorage.multiRemove(['state', 'fences', 'gps', 'sent']);
   await applyPlan();
   if (await Location.hasStartedGeofencingAsync(FENCE)) await Location.stopGeofencingAsync(FENCE);
 }

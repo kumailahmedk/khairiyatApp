@@ -1,3 +1,4 @@
+import type { Msg, Place } from './types';
 // Battery rules and small pure helpers. No React Native here, so it is easy to test.
 export type PlanInput = { trip: boolean; sos: boolean; locationOn: boolean; always: boolean; battery: number; charging: boolean };
 export type Gps = { accuracy: 'low' | 'balanced' | 'high'; everySec: number; meters: number; batchSec: number };
@@ -46,3 +47,23 @@ export function placeAt<P extends { lat: number; lng: number; radius: number }>(
   if ((loc.accuracy ?? 0) > 500) return undefined;
   return places.map((p) => ({ p, d: distance(loc, p) })).filter(({ p, d }) => d <= p.radius + Math.min(loc.accuracy ?? 0, 100)).sort((x, y) => x.d - y.d)[0]?.p;
 }
+
+/** Which conversation a message belongs to: the other person's id, or "all" for the whole family. */
+export const talkOf = (m: Msg, me: string) => (!m.to_id ? 'all' : m.from_id === me ? m.to_id : m.from_id);
+/** Messages from others that this person has not read yet, newest first. After a day they are no longer news. */
+export const unread = (list: Msg[], me: string, seen: Record<string, string>, now: number) =>
+  list.filter((m) => m.kind === 'text' && m.from_id !== me && now - Date.parse(m.at) < 86_400_000 && Date.parse(m.at) > Date.parse(seen[talkOf(m, me)] ?? '1970-01-01T00:00:00Z'))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+/** True for 2 minutes after a question, or until the child has answered it. */
+export const waitingFor = (list: Msg[], me: string, child: string, back: boolean, now: number) => {
+  const q = list.filter((m) => m.kind === 'ask' && m.from_id === me && m.to_id === child && (m.body === 'back') === back).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+  return !!q && now - Date.parse(q.at) < 120_000 && !list.some((m) => m.from_id === child && (m.to_id === me || !m.to_id) && Date.parse(m.at) > Date.parse(q.at));
+};
+/** The closest saved place, for when there is no address. */
+export function nearest(at: { lat: number; lng: number }, places: Place[]): { name: string; meters: number } | undefined {
+  return places.map((p) => ({ name: p.name, meters: distance(at, p) })).sort((a, b) => a.meters - b.meters)[0];
+}
+/** Children whose place a parent is looking at, but which is more than 2 minutes old. */
+export const outdated = (kids: string[], controls: { child_id: string; location_on: boolean; location_always?: boolean }[], locations: { user_id: string; at: string }[], now: number) =>
+  kids.filter((id) => { const c = controls.find((x) => x.child_id === id), l = locations.find((x) => x.user_id === id);
+    return !!c?.location_on && c.location_always !== false && (!l || now - Date.parse(l.at) > 120_000); });

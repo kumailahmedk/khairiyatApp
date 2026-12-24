@@ -2,6 +2,7 @@ import * as SMS from 'expo-sms';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Linking, ScrollView, View } from 'react-native';
 import { alarmStore, cancelAlarm, fireAlarm, firedStore, sync } from '../background';
+import { useAddress } from '../address';
 import { tr } from '../i18n';
 import { send } from '../outbox';
 import { rpc } from '../supabase';
@@ -66,10 +67,12 @@ export function ChildAlarm({ me, contacts, active, people, reload }: { me: Profi
 /** Parent's side: covers the whole app until someone answers. */
 export function ParentAlarm({ sos, child, reload, hide }: { hide?: () => void; sos: Sos; child?: Profile; reload: () => Promise<void> }) {
   const name = child?.name ?? '';
+  const address = useAddress(sos.lat !== null && sos.lng !== null ? { lat: sos.lat, lng: sos.lng } : null);
   return (
     <Full>
       <T size="huge" style={white}>{sos.kind === 'crash' ? tr(`${name} may have had an accident!`, `شاید ${name} کا حادثہ ہوا ہے!`, `Shayad ${name} ka accident hua hai!`) : tr(`${name} needs help!`, `${name} کو مدد چاہیے!`, `${name} ko madad chahiye!`)}</T>
-      {sos.lat !== null && <Btn kind="white" icon="pin" label={tr('See on map', 'نقشے پر دیکھیں', 'Map par dekhein')} onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${sos.lat},${sos.lng}`)} />}
+      {!!address && <T size="big" selectable style={white}>{address}</T>}
+      {sos.lat !== null && <Btn kind="white" icon="pin" label={tr('Open Google Maps', 'گوگل میپ کھولیں', 'Google Maps kholein')} onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${sos.lat},${sos.lng}`)} />}
       <Numbers />
       <Btn kind="white" icon="chat" label={tr('Tell others on WhatsApp', 'WhatsApp پر سب کو بتائیں', 'WhatsApp par sab ko batayein')} onPress={() => whatsApp(needsHelp(name, sos))} />
       {hide ? <>

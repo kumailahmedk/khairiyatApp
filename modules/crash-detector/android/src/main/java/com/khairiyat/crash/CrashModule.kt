@@ -56,7 +56,8 @@ class CrashModule : Module() {
       else try {
         @Suppress("DEPRECATION")
         val a = Geocoder(c, Locale(lang)).getFromLocation(lat, lng, 1)?.firstOrNull()
-        listOfNotNull(a?.subLocality ?: a?.thoroughfare, a?.locality).distinct().joinToString(", ").ifEmpty { null }
+        val full = a?.getAddressLine(0)?.let { tidyAddress(it, a.countryName, a.adminArea) }.orEmpty()
+        full.ifEmpty { listOfNotNull(a?.thoroughfare, a?.subLocality, a?.locality).distinct().joinToString(", ") }.ifEmpty { null }
       } catch (e: Exception) {
         null
       }

@@ -1,22 +1,27 @@
 import { randomUUID } from 'expo-crypto';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { tr } from '../i18n';
+import { talkOf } from '../policy';
 import { rpc } from '../supabase';
 import type { Msg, Profile } from '../types';
 import { Btn, C, Head, T, time } from '../ui';
 import type { Family } from '../useFamily';
 
 type Local = Msg & { state?: 'sending' | 'failed' };
-export function Chat({ me, data, reload }: { me: Profile; data: Family; reload: () => Promise<void> }) {
-  const [to, setTo] = useState<string | null>(null); // null = the whole family
+export function Chat({ me, data, reload, start, news, read }: { start?: string; news: Msg[]; read: (m: Msg) => void; me: Profile; data: Family; reload: () => Promise<void> }) {
+  const [to, setTo] = useState<string | null>(start && start !== 'all' ? start : null); // null = the whole family
+  const two = data.people.length <= 2; // no tabs then, so everything is in one list
   const [text, setText] = useState('');
   const [mine, setMine] = useState<Local[]>([]);
   const list = useMemo(() => {
     const known = new Set(data.messages.map((m) => m.id));
     const all: Local[] = [...mine.filter((m) => !known.has(m.id)), ...data.messages];
-    return all.filter((m) => (to ? (m.from_id === me.id && m.to_id === to) || (m.from_id === to && m.to_id === me.id) : !m.to_id)).sort((a, b) => b.at.localeCompare(a.at));
-  }, [data.messages, mine, to, me.id]);
+    return all.filter((m) => (two ? true : to ? (m.from_id === me.id && m.to_id === to) || (m.from_id === to && m.to_id === me.id) : !m.to_id)).sort((a, b) => b.at.localeCompare(a.at));
+  }, [data.messages, mine, to, two, me.id]);
+  // What is on screen counts as read.
+  useEffect(() => { for (const m of news) if (two || talkOf(m, me.id) === (to ?? 'all')) read(m); }, [news, to, two]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dot = (id: string | null) => news.some((m) => talkOf(m, me.id) === (id ?? 'all'));
   const name = (id: string) => data.people.find((p) => p.id === id)?.name ?? '';
 
   // The id stays the same on a retry, so the server never stores a message twice.
@@ -26,7 +31,7 @@ export function Chat({ me, data, reload }: { me: Profile; data: Family; reload: 
     catch (e) { console.warn('chat', e); setMine((x) => x.map((y) => (y.id === m.id ? { ...y, state: 'failed' } : y))); }
   };
   const submit = () => { const body = text.trim(); if (!body) return; setText(''); push({ id: randomUUID(), from_id: me.id, to_id: to, kind: 'text', body, at: new Date().toISOString() }); };
-  const tab = (id: string | null, label: string) => <Pressable key={id ?? 'all'} accessibilityRole="tab" accessibilityState={{ selected: to === id }} onPress={() => setTo(id)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 22, backgroundColor: to === id ? C.brand : C.soft }}><T bold color={to === id ? C.white : C.ink}>{label}</T></Pressable>;
+  const tab = (id: string | null, label: string) => <Pressable key={id ?? 'all'} accessibilityRole="tab" accessibilityState={{ selected: to === id }} onPress={() => setTo(id)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, borderRadius: 22, backgroundColor: to === id ? C.brand : C.soft }}><T bold color={to === id ? C.white : C.ink}>{label}</T>{dot(id) && <View accessibilityLabel={tr('New message', 'نیا پیغام', 'Naya paigham')} style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: to === id ? C.white : C.brand }} />}</Pressable>;
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <Head title={tr('Chat', 'بات چیت', 'Baat cheet')} />
