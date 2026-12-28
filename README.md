@@ -126,3 +126,21 @@ GPS ke rules `src/policy.ts` mein, sensor ke `Safety.kt` mein hain.
 ## SMS ki ijazat nahi mil rahi
 
 Phone USB se lagayein (USB debugging on) aur `bash install-phone.sh` chalayein. App purani ke upar install hoti hai aur SMS allow ho jata hai.
+
+## Code ka naqsha
+
+| Jagah | Kaam |
+|---|---|
+| `App.tsx` | Login, tabs, aur poori screen wali cheezein (call, emergency) |
+| `src/background.ts` | Location, battery, geofence, SOS, app band hone par bhi |
+| `src/policy.ts` | Chote hisab, bina React Native ke. In ke tests `tests/policy.test.ts` mein |
+| `src/ui.tsx` | Button, AppText, ListItem, rang aur icon |
+| `src/i18n.ts` | `translate(english, urdu, romanUrdu)` |
+| `src/useFamily.ts` | Server se family ka data, live |
+| `src/voice.ts`, `src/callPage.ts` | Awaz, ghanti aur call |
+| `src/screens/` | Har screen ki aik file |
+| `src/screens/parent/`, `src/screens/settings/` | Bari screens ke hisse |
+| `modules/crash-detector/` | Accident detection aur SIM SMS (Kotlin) |
+| `supabase/migrations/` | Database. Chali hui file ko na badlein, nayi file banayein |
+
+Code ek jaisa rakhne ke liye: `npm run format`.

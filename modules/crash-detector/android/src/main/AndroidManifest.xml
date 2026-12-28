@@ -9,11 +9,19 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
   <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
   <application>
     <service android:name=".SafetyService" android:exported="false" android:foregroundServiceType="location" />
     <service android:name=".SafetyTask" android:exported="false" />
+    <!-- Only Google Play services may send to it. -->
+    <receiver android:name=".PushReceiver" android:exported="true" android:permission="com.google.android.c2dm.permission.SEND">
+      <intent-filter>
+        <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+      </intent-filter>
+    </receiver>
+    <receiver android:name=".StopRingingReceiver" android:exported="false" />
     <receiver android:name=".RideReceiver" android:exported="false" />
     <receiver android:name=".BootReceiver" android:exported="true">
       <intent-filter>

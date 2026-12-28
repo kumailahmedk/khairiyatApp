@@ -2,65 +2,138 @@
 // It talks to CallScreen with short messages.
 // Two ways, at the same time: straight from phone to phone (WebRTC), and until that works, or when a mobile
 // network does not allow it, in small pieces through the server (8 kHz, like an ordinary phone call).
-export const STUN = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
-export const callPage = `<!doctype html><meta charset="utf-8"><audio id="a" autoplay playsinline></audio><script>
-const say = (o) => window.ReactNativeWebView.postMessage(JSON.stringify(o));
-let pc, mic, ctx, relay = false, direct = false, next = 0, heard = false;
-async function open() {
-  mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  ctx = new (window.AudioContext || window.webkitAudioContext)();
-  ctx.resume();
-  capture();
-  pc = new RTCPeerConnection({ iceServers: [{ urls: ${JSON.stringify(STUN)} }] });
-  mic.getTracks().forEach((t) => pc.addTrack(t, mic));
-  pc.ontrack = (e) => { const a = document.getElementById('a'); a.srcObject = e.streams[0]; a.play().catch(() => {}); };
-  pc.onconnectionstatechange = () => { direct = pc.connectionState === 'connected'; say({ state: pc.connectionState }); };
-}
-// ---- through the server: mu-law, 8000 bytes a second, five messages a second
-const enc = (x) => { let s = Math.max(-32635, Math.min(32635, x * 32767 | 0)), g = s < 0 ? 128 : 0; s = Math.abs(s) + 132; let e = 7; for (let m = 16384; !(s & m) && e > 0; m >>= 1) e--; return ~(g | e << 4 | s >> e + 3 & 15) & 255; };
-const dec = (b) => { b = ~b & 255; const e = b >> 4 & 7, s = ((b & 15) * 8 + 132 << e) - 132; return (b & 128 ? -s : s) / 32768; };
-function capture() {
-  const node = ctx.createScriptProcessor(2048, 1, 1), step = ctx.sampleRate / 8000;
-  let sum = 0, n = 0, pos = 0, out = [];
-  node.onaudioprocess = (e) => {
-    if (!relay || direct) { out = []; return; }
-    for (const x of e.inputBuffer.getChannelData(0)) {
-      sum += x; n++; pos++;
-      if (pos >= step) { out.push(enc(sum / n)); pos -= step; sum = n = 0; }
-    }
-    while (out.length >= 1600) say({ sound: btoa(String.fromCharCode(...out.splice(0, 1600))) });
+export const STUN_SERVERS = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
+
+export const callPage = `<!doctype html><meta charset="utf-8"><audio id="speaker" autoplay playsinline></audio><script>
+const RELAY_RATE = 8000;        // samples a second when the sound goes through the server
+const RELAY_PIECE = 1600;       // samples in one message: five messages a second
+const MAX_DELAY_SECONDS = 1.2;  // further behind than this, a piece is skipped
+
+let connection, microphone, audioContext;
+let relayIsOpen = false, isDirect = false, hasHeardOther = false, nextPlayTime = 0;
+
+const sendToApp = (message) => window.ReactNativeWebView.postMessage(JSON.stringify(message));
+
+async function openMicrophone() {
+  microphone = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
+  audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  audioContext.resume();
+  startRelayCapture();
+
+  connection = new RTCPeerConnection({ iceServers: [{ urls: ${JSON.stringify(STUN_SERVERS)} }] });
+  microphone.getTracks().forEach((track) => connection.addTrack(track, microphone));
+  connection.ontrack = (event) => {
+    const speaker = document.getElementById('speaker');
+    speaker.srcObject = event.streams[0];
+    speaker.play().catch(() => {});
   };
-  ctx.createMediaStreamSource(mic).connect(node);
-  node.connect(ctx.destination); // it plays nothing, but without this it does not run
+  connection.onconnectionstatechange = () => {
+    isDirect = connection.connectionState === 'connected';
+    sendToApp({ state: connection.connectionState });
+  };
 }
-function play(text) {
-  if (!ctx || direct) return;
-  const raw = atob(text), buf = ctx.createBuffer(1, raw.length, 8000), d = buf.getChannelData(0);
-  for (let i = 0; i < raw.length; i++) d[i] = dec(raw.charCodeAt(i));
-  const now = ctx.currentTime;
-  if (next > now + 1.2) return; // too far behind: skip a piece, so talking stays natural
-  if (next < now + 0.02) next = now + 0.25;
-  const s = ctx.createBufferSource();
-  s.buffer = buf; s.connect(ctx.destination); s.start(next);
-  next += buf.duration;
-  if (!heard) { heard = true; say({ heard: true }); }
+
+// ---- mu-law: one byte for each sample, the format ordinary phone lines use
+function encodeMuLaw(level) {
+  let sample = Math.max(-32635, Math.min(32635, (level * 32767) | 0));
+  const sign = sample < 0 ? 128 : 0;
+  sample = Math.abs(sample) + 132;
+  let exponent = 7;
+  for (let mask = 16384; !(sample & mask) && exponent > 0; mask >>= 1) exponent--;
+  const mantissa = (sample >> (exponent + 3)) & 15;
+  return ~(sign | (exponent << 4) | mantissa) & 255;
 }
+function decodeMuLaw(byte) {
+  const bits = ~byte & 255;
+  const exponent = (bits >> 4) & 7;
+  const sample = ((((bits & 15) * 8 + 132) << exponent) - 132);
+  return (bits & 128 ? -sample : sample) / 32768;
+}
+
+// ---- the way through the server
+function startRelayCapture() {
+  const recorder = audioContext.createScriptProcessor(2048, 1, 1);
+  const inputPerOutput = audioContext.sampleRate / RELAY_RATE;
+  let sum = 0, inputCount = 0, position = 0, encoded = [];
+  recorder.onaudioprocess = (event) => {
+    if (!relayIsOpen || isDirect) { encoded = []; return; }
+    for (const level of event.inputBuffer.getChannelData(0)) {
+      sum += level;
+      inputCount++;
+      position++;
+      if (position >= inputPerOutput) {
+        encoded.push(encodeMuLaw(sum / inputCount));
+        position -= inputPerOutput;
+        sum = inputCount = 0;
+      }
+    }
+    while (encoded.length >= RELAY_PIECE) {
+      sendToApp({ sound: btoa(String.fromCharCode(...encoded.splice(0, RELAY_PIECE))) });
+    }
+  };
+  audioContext.createMediaStreamSource(microphone).connect(recorder);
+  recorder.connect(audioContext.destination); // it plays nothing, but without this it does not run
+}
+function playRelayedSound(base64) {
+  if (!audioContext || isDirect) return;
+  const bytes = atob(base64);
+  const buffer = audioContext.createBuffer(1, bytes.length, RELAY_RATE);
+  const samples = buffer.getChannelData(0);
+  for (let index = 0; index < bytes.length; index++) samples[index] = decodeMuLaw(bytes.charCodeAt(index));
+
+  const now = audioContext.currentTime;
+  if (nextPlayTime > now + MAX_DELAY_SECONDS) return; // too far behind: skip a piece, so talking stays natural
+  if (nextPlayTime < now + 0.02) nextPlayTime = now + 0.25;
+  const source = audioContext.createBufferSource();
+  source.buffer = buffer;
+  source.connect(audioContext.destination);
+  source.start(nextPlayTime);
+  nextPlayTime += buffer.duration;
+  if (!hasHeardOther) { hasHeardOther = true; sendToApp({ heard: true }); }
+}
+
 // All network paths go in one message, so there is nothing to exchange later. Most phones need under a second.
-const paths = () => new Promise((done) => {
-  if (pc.iceGatheringState === 'complete') return done();
-  pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') done(); });
-  setTimeout(done, 3000);
+const allPathsFound = () => new Promise((resolve) => {
+  if (connection.iceGatheringState === 'complete') return resolve();
+  connection.addEventListener('icegatheringstatechange', () => {
+    if (connection.iceGatheringState === 'complete') resolve();
+  });
+  setTimeout(resolve, 3000);
 });
-async function host(m) {
+
+// The app calls this with one command at a time.
+async function host(command) {
   try {
-    if (m.start) { await open(); await pc.setLocalDescription(await pc.createOffer()); await paths(); say({ offer: pc.localDescription.sdp }); }
-    if (m.offer) { await open(); await pc.setRemoteDescription({ type: 'offer', sdp: m.offer }); await pc.setLocalDescription(await pc.createAnswer()); await paths(); say({ answer: pc.localDescription.sdp }); }
-    if (m.answer && pc.signalingState === 'have-local-offer') await pc.setRemoteDescription({ type: 'answer', sdp: m.answer });
-    if (m.relay) relay = true;
-    if (m.sound) play(m.sound);
-    if (m.mute !== undefined) mic.getTracks().forEach((t) => { t.enabled = !m.mute; });
-    if (m.stop) { relay = false; if (mic) mic.getTracks().forEach((t) => t.stop()); if (pc) pc.close(); if (ctx) ctx.close(); }
-  } catch (e) { say({ error: String(e && e.name || e) }); }
+    if (command.start) {
+      await openMicrophone();
+      await connection.setLocalDescription(await connection.createOffer());
+      await allPathsFound();
+      sendToApp({ offer: connection.localDescription.sdp });
+    }
+    if (command.offer) {
+      await openMicrophone();
+      await connection.setRemoteDescription({ type: 'offer', sdp: command.offer });
+      await connection.setLocalDescription(await connection.createAnswer());
+      await allPathsFound();
+      sendToApp({ answer: connection.localDescription.sdp });
+    }
+    if (command.answer && connection.signalingState === 'have-local-offer') {
+      await connection.setRemoteDescription({ type: 'answer', sdp: command.answer });
+    }
+    if (command.relay) relayIsOpen = true;
+    if (command.sound) playRelayedSound(command.sound);
+    if (command.mute !== undefined) microphone.getTracks().forEach((track) => { track.enabled = !command.mute; });
+    if (command.stop) {
+      relayIsOpen = false;
+      if (microphone) microphone.getTracks().forEach((track) => track.stop());
+      if (connection) connection.close();
+      if (audioContext) audioContext.close();
+    }
+  } catch (error) {
+    sendToApp({ error: String((error && error.name) || error) });
+  }
 }
-say({ ready: true });
+sendToApp({ ready: true });
 </script>`;

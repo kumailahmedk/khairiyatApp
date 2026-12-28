@@ -1,65 +1,153 @@
 // Sends queued notifications: Expo push to phones, WhatsApp and SMS (Twilio) to emergency contacts.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
-const env = (k: string) => Deno.env.get(k) ?? '';
-const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'));
-type Row = { id: number; token: string | null; phone: string | null; title: string; body: string; kind: string; urgent: boolean };
+const readEnv = (name: string) => Deno.env.get(name) ?? '';
+const database = createClient(readEnv('SUPABASE_URL'), readEnv('SUPABASE_SERVICE_ROLE_KEY'));
+type QueuedNotification = {
+  id: number;
+  token: string | null;
+  phone: string | null;
+  title: string;
+  body: string;
+  kind: string;
+  urgent: boolean;
+  rings: boolean;
+};
 
-async function sendPush(rows: Row[]): Promise<number[]> {
-  const messages = rows.flatMap((r) => {
+async function sendPush(rows: QueuedNotification[]): Promise<number[]> {
+  const messages = rows.flatMap((notification) => {
     // Only wakes the child's phone, to send a waiting SMS from its SIM or its location. Nothing is shown.
-    if (r.kind === 'sms' || r.kind === 'locate') return [{ to: r.token, priority: 'high', data: { kind: r.kind }, _contentAvailable: true }];
-    const base = { to: r.token, priority: r.urgent ? 'high' : 'normal', data: { kind: r.kind } };
+    if (notification.kind === 'sms' || notification.kind === 'locate' || notification.kind === 'call_end')
+      return [
+        {
+          to: notification.token,
+          priority: 'high',
+          data: { kind: notification.kind },
+          _contentAvailable: true,
+        },
+      ];
+    // A newer Android app rings by itself, also when it is closed. Without a visible title the message reaches it at once.
+    if (notification.rings && (notification.kind === 'alarm' || notification.kind === 'call'))
+      return [
+        {
+          to: notification.token,
+          priority: 'high',
+          ttl: notification.kind === 'call' ? 60 : 3600,
+          data: { kind: notification.kind, title: notification.title, body: notification.body },
+          _contentAvailable: true,
+        },
+      ];
+    const base = {
+      to: notification.token,
+      priority: notification.urgent ? 'high' : 'normal',
+      data: { kind: notification.kind },
+    };
     // An alert sounds the siren, a call rings. The sounds and channels are in the app.
-    const [sound, channelId] = r.kind === 'alarm' ? ['siren.wav', 'alarm'] : r.kind === 'call' ? ['ring.wav', 'call'] : ['default', r.urgent ? 'urgent' : 'normal'];
-    const shown = { ...base, title: r.title, body: r.body, sound, channelId, ...(r.kind === 'call' && { ttl: 45 }) };
+    const [sound, channelId] =
+      notification.kind === 'alarm'
+        ? ['siren.wav', 'alarm']
+        : notification.kind === 'call'
+          ? ['ring.wav', 'call']
+          : ['default', notification.urgent ? 'urgent' : 'normal'];
+    const shown = {
+      ...base,
+      title: notification.title,
+      body: notification.body,
+      sound,
+      channelId,
+      ...(notification.kind === 'call' && { ttl: 60 }),
+    };
     // The second, data-only message wakes the child's app so it can answer with a location.
-    return r.kind === 'ask' || r.kind === 'controls' ? [shown, { ...base, priority: 'high', _contentAvailable: true }] : [shown];
+    return notification.kind === 'ask' || notification.kind === 'controls'
+      ? [shown, { ...base, priority: 'high', _contentAvailable: true }]
+      : [shown];
   });
-  for (let i = 0; i < messages.length; i += 100) {
-    const res = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(messages.slice(i, i + 100)),
+  for (let index = 0; index < messages.length; index += 100) {
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(messages.slice(index, index + 100)),
     });
-    if (!res.ok) return rows.map((r) => r.id);
+    if (!response.ok) return rows.map((notification) => notification.id);
+    // Expo answers 200 even when one phone cannot be reached, for example without a Firebase key. Shown in the function's log.
+    const { data: tickets = [] } = await response.json().catch(() => ({}));
+    for (const ticket of tickets)
+      if (ticket.status === 'error') console.error('push refused', ticket.message);
   }
   return [];
 }
 
-async function sendSms(r: Row): Promise<boolean> {
-  if (!env('TWILIO_SID')) { console.error('SMS not configured, contact was NOT alerted', r.id); return false; }
-  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${env('TWILIO_SID')}/Messages.json`, {
-    method: 'POST',
-    headers: { Authorization: 'Basic ' + btoa(`${env('TWILIO_SID')}:${env('TWILIO_TOKEN')}`), 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ To: r.phone!, From: env('TWILIO_FROM'), Body: r.body }),
-  });
-  if (!res.ok) console.error('SMS failed', r.id, res.status);
-  return res.ok;
+async function sendSms(notification: QueuedNotification): Promise<boolean> {
+  if (!readEnv('TWILIO_SID')) {
+    console.error('SMS not configured, contact was NOT alerted', notification.id);
+    return false;
+  }
+  const response = await fetch(
+    `https://api.twilio.com/2010-04-01/Accounts/${readEnv('TWILIO_SID')}/Messages.json`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: 'Basic ' + btoa(`${readEnv('TWILIO_SID')}:${readEnv('TWILIO_TOKEN')}`),
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        To: notification.phone!,
+        From: readEnv('TWILIO_FROM'),
+        Body: notification.body,
+      }),
+    },
+  );
+  if (!response.ok) console.error('SMS failed', notification.id, response.status);
+  return response.ok;
 }
 
 // WhatsApp lets a business write first only with an approved template. Ours has one variable: the alert text.
-async function sendWhatsApp(r: Row): Promise<boolean> {
-  const res = await fetch(`https://graph.facebook.com/${env('WHATSAPP_VERSION') || 'v26.0'}/${env('WHATSAPP_PHONE_ID')}/messages`, {
-    method: 'POST', headers: { Authorization: `Bearer ${env('WHATSAPP_TOKEN')}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      messaging_product: 'whatsapp', to: r.phone!.replace('+', ''), type: 'template',
-      template: { name: env('WHATSAPP_TEMPLATE') || 'emergency_alert', language: { code: env('WHATSAPP_LANG') || 'en' },
-        components: [{ type: 'body', parameters: [{ type: 'text', text: r.body.replace(/\s+/g, ' ') }] }] },
-    }),
-  });
-  if (!res.ok) console.error('WhatsApp failed', r.id, res.status, (await res.text()).slice(0, 300));
-  return res.ok;
+async function sendWhatsApp(notification: QueuedNotification): Promise<boolean> {
+  const response = await fetch(
+    `https://graph.facebook.com/${readEnv('WHATSAPP_VERSION') || 'v26.0'}/${readEnv('WHATSAPP_PHONE_ID')}/messages`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${readEnv('WHATSAPP_TOKEN')}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: notification.phone!.replace('+', ''),
+        type: 'template',
+        template: {
+          name: readEnv('WHATSAPP_TEMPLATE') || 'emergency_alert',
+          language: { code: readEnv('WHATSAPP_LANG') || 'en' },
+          components: [
+            { type: 'body', parameters: [{ type: 'text', text: notification.body.replace(/\s+/g, ' ') }] },
+          ],
+        },
+      }),
+    },
+  );
+  if (!response.ok)
+    console.error('WhatsApp failed', notification.id, response.status, (await response.text()).slice(0, 300));
+  return response.ok;
 }
 
-Deno.serve(async (req) => {
-  if (!env('PUSH_SECRET') || req.headers.get('x-push-secret') !== env('PUSH_SECRET')) return new Response('no', { status: 401 });
-  const { data, error } = await db.rpc('claim_notifications');
+Deno.serve(async (request) => {
+  if (!readEnv('PUSH_SECRET') || request.headers.get('x-push-secret') !== readEnv('PUSH_SECRET'))
+    return new Response('no', { status: 401 });
+  const { data, error } = await database.rpc('claim_notifications');
   if (error) return new Response(error.message, { status: 500 });
-  const rows = (data ?? []) as Row[];
-  const push = rows.filter((r) => r.token), sms = rows.filter((r) => r.phone && r.kind !== 'whatsapp');
-  const wa = env('WHATSAPP_TOKEN') ? rows.filter((r) => r.kind === 'whatsapp') : [];
-  const failed = push.length ? await sendPush(push).catch(() => push.map((r) => r.id)) : [];
-  await Promise.all(wa.map(async (r) => { if (!(await sendWhatsApp(r).catch(() => false))) failed.push(r.id); }));
-  for (const r of sms) if (!(await sendSms(r).catch(() => false))) failed.push(r.id);
-  if (failed.length) await db.rpc('retry_notifications', { p_ids: failed });
+  const rows = (data ?? []) as QueuedNotification[];
+  const pushRows = rows.filter((notification) => notification.token);
+  const smsRows = rows.filter((notification) => notification.phone && notification.kind !== 'whatsapp');
+  const whatsAppRows = readEnv('WHATSAPP_TOKEN')
+    ? rows.filter((notification) => notification.kind === 'whatsapp')
+    : [];
+  const failed = pushRows.length
+    ? await sendPush(pushRows).catch(() => pushRows.map((notification) => notification.id))
+    : [];
+  await Promise.all(
+    whatsAppRows.map(async (notification) => {
+      if (!(await sendWhatsApp(notification).catch(() => false))) failed.push(notification.id);
+    }),
+  );
+  for (const notification of smsRows)
+    if (!(await sendSms(notification).catch(() => false))) failed.push(notification.id);
+  if (failed.length) await database.rpc('retry_notifications', { p_ids: failed });
   return Response.json({ sent: rows.length - failed.length, failed: failed.length });
 });

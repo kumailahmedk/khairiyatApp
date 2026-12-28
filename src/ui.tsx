@@ -1,17 +1,38 @@
 import { StatusBar } from 'expo-status-bar';
 import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, Text, TextInput, type TextInputProps, type TextProps, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  type TextInputProps,
+  type TextProps,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { LANGS, setLang, tr, useLang, useUrdu } from './i18n';
+import { LANGS, setLang, translate, useLang, useUrdu } from './i18n';
 
-export const C = { ink: '#14271F', mute: '#566860', soft: '#EDF3F0', line: '#DFE8E3', white: '#FFFFFF', brand: '#0E7A5A', red: '#C2303A', mine: '#D6EFE2', note: '#FFE9C7' };
+export const colors = {
+  ink: '#14271F',
+  mute: '#566860',
+  soft: '#EDF3F0',
+  line: '#DFE8E3',
+  white: '#FFFFFF',
+  brand: '#0E7A5A',
+  red: '#C2303A',
+  mine: '#D6EFE2',
+  note: '#FFE9C7',
+};
 // Colour carries the message. The everyday tones are soft, so that solid red means only one thing.
 export const TONES = {
-  brand: { bg: '#0E7A5A', fg: '#FFFFFF' },
-  safe: { bg: '#D6EFE2', fg: '#0B4735' },
-  way: { bg: '#DDE8FA', fg: '#1B4077' },
-  look: { bg: '#FFE3B3', fg: '#663C00' },
+  brand: { background: '#0E7A5A', foreground: '#FFFFFF' },
+  safe: { background: '#D6EFE2', foreground: '#0B4735' },
+  way: { background: '#DDE8FA', foreground: '#1B4077' },
+  look: { background: '#FFE3B3', foreground: '#663C00' },
 };
 export type Tone = keyof typeof TONES;
 
@@ -33,109 +54,414 @@ const ICONS = {
   book: 'M5 3h14v18H5zM12 11a2 2 0 100-4 2 2 0 000 4zM8 16c1-3 7-3 8 0',
 };
 export type IconName = keyof typeof ICONS;
-export const Icon = ({ name, color, size = 24 }: { name: IconName; color: string; size?: number }) => <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={ICONS[name]} stroke={color} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>;
-export const placeIcon = (n: string): IconName => (/home|ghar|گھر/i.test(n) ? 'home' : /school|academy|college|اسکول|اکیڈمی/i.test(n) ? 'school' : 'pin');
+export const Icon = ({ name, color, size = 24 }: { name: IconName; color: string; size?: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Path
+      d={ICONS[name]}
+      stroke={color}
+      strokeWidth={2.2}
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+export const placeIcon = (placeName: string): IconName =>
+  /home|ghar|گھر/i.test(placeName)
+    ? 'home'
+    : /school|academy|college|اسکول|اکیڈمی/i.test(placeName)
+      ? 'school'
+      : 'pin';
 
 type Size = 'huge' | 'big' | 'body' | 'small';
-const SIZES: Record<Size, [number, number, number]> = { huge: [40, 46, 62], big: [26, 32, 44], body: [18, 25, 32], small: [15, 21, 27] };
-export function T({ size = 'body', bold, mute, color, center, style, ...p }: TextProps & { size?: Size; bold?: boolean; mute?: boolean; color?: string; center?: boolean }) {
-  const ur = useUrdu();
+const SIZES: Record<Size, [number, number, number]> = {
+  huge: [40, 46, 62],
+  big: [26, 32, 44],
+  body: [18, 25, 32],
+  small: [15, 21, 27],
+};
+export function AppText({
+  size = 'body',
+  bold,
+  mute,
+  color,
+  center,
+  style,
+  ...textProps
+}: TextProps & { size?: Size; bold?: boolean; mute?: boolean; color?: string; center?: boolean }) {
+  const isUrdu = useUrdu();
   const [fontSize, latin, urdu] = SIZES[size];
-  return <Text {...p} style={[{ fontSize, lineHeight: ur ? urdu : latin, color: color ?? (mute ? C.mute : C.ink), fontWeight: size === 'huge' ? '800' : bold || size === 'big' ? '700' : '400', writingDirection: ur ? 'rtl' : 'ltr', textAlign: center ? 'center' : ur ? 'right' : 'left' }, style]} />;
+  return (
+    <Text
+      {...textProps}
+      style={[
+        {
+          fontSize,
+          lineHeight: isUrdu ? urdu : latin,
+          color: color ?? (mute ? colors.mute : colors.ink),
+          fontWeight: size === 'huge' ? '800' : bold || size === 'big' ? '700' : '400',
+          writingDirection: isUrdu ? 'rtl' : 'ltr',
+          textAlign: center ? 'center' : isUrdu ? 'right' : 'left',
+        },
+        style,
+      ]}
+    />
+  );
 }
 
-type BtnProps = { label: string; onPress: () => unknown; kind?: 'main' | 'soft' | 'white' | 'danger' | 'plain'; disabled?: boolean; flex?: boolean; icon?: IconName };
+type BtnProps = {
+  label: string;
+  onPress: () => unknown;
+  kind?: 'main' | 'soft' | 'white' | 'danger' | 'plain';
+  disabled?: boolean;
+  flex?: boolean;
+  icon?: IconName;
+};
 /** Shows a spinner while its work runs and a message if it fails. */
-export function Btn({ label, onPress, kind = 'soft', disabled, flex, icon }: BtnProps) {
-  const ur = useUrdu();
+export function Button({ label, onPress, kind = 'soft', disabled, flex, icon }: BtnProps) {
+  const isUrdu = useUrdu();
   const [busy, setBusy] = useState(false);
   const press = async () => {
     setBusy(true);
-    try { await onPress(); } catch (e) {
-      console.warn(label, e);
-      Alert.alert(tr('That did not work', 'کام نہیں ہوا', 'Kaam nahi hua'), tr('Check your internet and try again.', 'انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔', 'Internet check kar ke dobara koshish karein.') + '\n' + ((e as Error)?.message ?? ''));
-    } finally { setBusy(false); }
+    try {
+      await onPress();
+    } catch (error) {
+      console.warn(label, error);
+      Alert.alert(
+        translate('That did not work', 'کام نہیں ہوا', 'Kaam nahi hua'),
+        translate(
+          'Check your internet and try again.',
+          'انٹرنیٹ چیک کر کے دوبارہ کوشش کریں۔',
+          'Internet check kar ke dobara koshish karein.',
+        ) +
+          '\n' +
+          ((error as Error)?.message ?? ''),
+      );
+    } finally {
+      setBusy(false);
+    }
   };
-  const bg = { main: C.brand, soft: C.soft, white: C.white, danger: C.red, plain: 'transparent' }[kind];
-  const fg = kind === 'main' || kind === 'danger' ? C.white : kind === 'plain' ? C.brand : C.ink;
+  const background = {
+    main: colors.brand,
+    soft: colors.soft,
+    white: colors.white,
+    danger: colors.red,
+    plain: 'transparent',
+  }[kind];
+  const foreground =
+    kind === 'main' || kind === 'danger' ? colors.white : kind === 'plain' ? colors.brand : colors.ink;
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={press}
-      style={({ pressed }) => [s.btn, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.75 : 1 }, flex && { flex: 1 }]}>
-      {busy ? <ActivityIndicator color={fg} /> : <View style={{ flexDirection: ur ? 'row-reverse' : 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>{icon && <Icon name={icon} color={fg} />}<T bold center color={fg} style={{ flexShrink: 1 }}>{label}</T></View>}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: disabled || busy, busy }}
+      disabled={disabled || busy}
+      onPress={press}
+      style={({ pressed }) => [
+        styles.btn,
+        { backgroundColor: background, opacity: disabled ? 0.4 : pressed ? 0.75 : 1 },
+        flex && { flex: 1 },
+      ]}
+    >
+      {busy ? (
+        <ActivityIndicator color={foreground} />
+      ) : (
+        <View
+          style={{
+            flexDirection: isUrdu ? 'row-reverse' : 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+          }}
+        >
+          {icon && <Icon name={icon} color={foreground} />}
+          <AppText bold center color={foreground} style={{ flexShrink: 1 }}>
+            {label}
+          </AppText>
+        </View>
+      )}
     </Pressable>
   );
 }
 
 /** The coloured top of a home screen: one sentence, readable from across the room. */
-export function Hero({ tone, back, top, title, sub, progress, children }: { tone: Tone; back?: () => void; top?: string; title: string; sub?: string; progress?: number; children?: ReactNode }) {
+export function Hero({
+  tone,
+  back,
+  top,
+  title,
+  subtitle: sub,
+  progress,
+  children,
+}: {
+  tone: Tone;
+  back?: () => void;
+  top?: string;
+  title: string;
+  subtitle?: string;
+  progress?: number;
+  children?: ReactNode;
+}) {
   const { top: inset } = useSafeAreaInsets();
-  const { bg, fg } = TONES[tone];
+  const { background, foreground } = TONES[tone];
   return (
-    <View style={{ backgroundColor: bg, paddingTop: inset + 20, paddingBottom: 28, paddingHorizontal: 22, gap: 8, borderBottomLeftRadius: 28, borderBottomRightRadius: 28 }}>
+    <View
+      style={{
+        backgroundColor: background,
+        paddingTop: inset + 20,
+        paddingBottom: 28,
+        paddingHorizontal: 22,
+        gap: 8,
+        borderBottomLeftRadius: 28,
+        borderBottomRightRadius: 28,
+      }}
+    >
       <StatusBar style={tone === 'brand' ? 'light' : 'dark'} />
-      {back && <Pressable accessibilityRole="button" onPress={back} style={{ minHeight: 44, justifyContent: 'center' }}><T bold color={fg}>{tr('All children', 'سب بچے', 'Sab bachay')}</T></Pressable>}
-      {!!top && <T bold color={fg}>{top}</T>}
-      <T size="huge" color={fg} accessibilityLiveRegion="polite">{title}</T>
-      {!!sub && <T color={fg}>{sub}</T>}
-      {progress !== undefined && <View style={{ height: 8, borderRadius: 4, backgroundColor: fg + '26', marginTop: 10, overflow: 'hidden' }}><View style={{ height: 8, borderRadius: 4, backgroundColor: fg, width: `${Math.round(progress * 100)}%` }} /></View>}
+      {back && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={back}
+          style={{ minHeight: 44, justifyContent: 'center' }}
+        >
+          <AppText bold color={foreground}>
+            {translate('All children', 'سب بچے', 'Sab bachay')}
+          </AppText>
+        </Pressable>
+      )}
+      {!!top && (
+        <AppText bold color={foreground}>
+          {top}
+        </AppText>
+      )}
+      <AppText size="huge" color={foreground} accessibilityLiveRegion="polite">
+        {title}
+      </AppText>
+      {!!sub && <AppText color={foreground}>{sub}</AppText>}
+      {progress !== undefined && (
+        <View
+          style={{
+            height: 8,
+            borderRadius: 4,
+            backgroundColor: foreground + '26',
+            marginTop: 10,
+            overflow: 'hidden',
+          }}
+        >
+          <View
+            style={{
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: foreground,
+              width: `${Math.round(progress * 100)}%`,
+            }}
+          />
+        </View>
+      )}
       {children}
     </View>
   );
 }
-export function Head({ title, back }: { title: string; back?: () => void }) {
+export function PageHeader({ title, back }: { title: string; back?: () => void }) {
   const { top } = useSafeAreaInsets();
   return (
     <View style={{ paddingTop: top + 12, paddingHorizontal: 22, paddingBottom: 12 }}>
       <StatusBar style="dark" />
-      {back && <Pressable accessibilityRole="button" onPress={back} style={{ minHeight: 44, justifyContent: 'center' }}><T bold color={C.brand}>{tr('Back', 'واپس', 'Wapas')}</T></Pressable>}
-      <T size="big">{title}</T>
+      {back && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={back}
+          style={{ minHeight: 44, justifyContent: 'center' }}
+        >
+          <AppText bold color={colors.brand}>
+            {translate('Back', 'واپس', 'Wapas')}
+          </AppText>
+        </Pressable>
+      )}
+      <AppText size="big">{title}</AppText>
     </View>
   );
 }
 /** One row of a menu or list. */
-export function Item({ title, sub, onPress, right }: { title: string; sub?: string; onPress?: () => void; right?: ReactNode }) {
-  const ur = useUrdu();
+export function ListItem({
+  title,
+  subtitle: sub,
+  onPress,
+  right,
+}: {
+  title: string;
+  subtitle?: string;
+  onPress?: () => void;
+  right?: ReactNode;
+}) {
+  const isUrdu = useUrdu();
   return (
-    <Pressable accessibilityRole={onPress ? 'button' : undefined} disabled={!onPress} onPress={onPress} style={({ pressed }) => [s.item, ur && { flexDirection: 'row-reverse' }, pressed && { backgroundColor: C.soft }]}>
-      <View style={{ flex: 1 }}><T bold>{title}</T>{!!sub && <T size="small" mute>{sub}</T>}</View>
-      {right ?? (onPress && <Svg width={20} height={20} viewBox="0 0 24 24"><Path d={ur ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} stroke={C.mute} strokeWidth={2.5} fill="none" strokeLinecap="round" /></Svg>)}
+    <Pressable
+      accessibilityRole={onPress ? 'button' : undefined}
+      disabled={!onPress}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.item,
+        isUrdu && { flexDirection: 'row-reverse' },
+        pressed && { backgroundColor: colors.soft },
+      ]}
+    >
+      <View style={{ flex: 1 }}>
+        <AppText bold>{title}</AppText>
+        {!!sub && (
+          <AppText size="small" mute>
+            {sub}
+          </AppText>
+        )}
+      </View>
+      {right ??
+        (onPress && (
+          <Svg width={20} height={20} viewBox="0 0 24 24">
+            <Path
+              d={isUrdu ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}
+              stroke={colors.mute}
+              strokeWidth={2.5}
+              fill="none"
+              strokeLinecap="round"
+            />
+          </Svg>
+        ))}
     </Pressable>
   );
 }
-export function Toggle({ title, sub, value, onChange }: { title: string; sub: string; value: boolean; onChange: (v: boolean) => void }) {
-  return <Item title={title} sub={sub} right={<Switch accessibilityLabel={title} value={value} onValueChange={onChange} trackColor={{ true: C.brand, false: '#C5CEC9' }} thumbColor={C.white} />} />;
-}
-export function Pick<V extends string | number | boolean>({ options, value, onChange }: { options: [V, string][]; value: V; onChange: (v: V) => unknown }) {
+export function Toggle({
+  title,
+  subtitle: sub,
+  value,
+  onChange,
+}: {
+  title: string;
+  subtitle: string;
+  value: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
   return (
-    <View style={s.pick}>
-      {options.map(([v, label]) => (
-        <Pressable key={String(v)} accessibilityRole="radio" accessibilityState={{ checked: v === value }} onPress={() => onChange(v)} style={[s.opt, v === value && { backgroundColor: C.brand }]}>
-          <T bold center color={v === value ? C.white : C.ink} style={{ fontSize: 16 }}>{label}</T>
+    <ListItem
+      title={title}
+      subtitle={sub}
+      right={
+        <Switch
+          accessibilityLabel={title}
+          value={value}
+          onValueChange={onChange}
+          trackColor={{ true: colors.brand, false: '#C5CEC9' }}
+          thumbColor={colors.white}
+        />
+      }
+    />
+  );
+}
+export function ChoiceButtons<Value extends string | number | boolean>({
+  options,
+  value,
+  onChange,
+}: {
+  options: [Value, string][];
+  value: Value;
+  onChange: (choice: Value) => unknown;
+}) {
+  return (
+    <View style={styles.pick}>
+      {options.map(([choice, label]) => (
+        <Pressable
+          key={String(choice)}
+          accessibilityRole="radio"
+          accessibilityState={{ checked: choice === value }}
+          onPress={() => onChange(choice)}
+          style={[styles.opt, choice === value && { backgroundColor: colors.brand }]}
+        >
+          <AppText bold center color={choice === value ? colors.white : colors.ink} style={{ fontSize: 16 }}>
+            {label}
+          </AppText>
         </Pressable>
       ))}
     </View>
   );
 }
 /** Like Pick, for any number of names. */
-export function Chips({ options, value, onChange }: { options: [string, string][]; value: string; onChange: (v: string) => void }) {
+export function ChoiceChips({
+  options,
+  value,
+  onChange,
+}: {
+  options: [string, string][];
+  value: string;
+  onChange: (choice: string) => void;
+}) {
   return (
     <View style={{ flexDirection: useUrdu() ? 'row-reverse' : 'row', flexWrap: 'wrap', gap: 8 }}>
-      {options.map(([v, label]) => <Pressable key={v} accessibilityRole="radio" accessibilityState={{ checked: v === value }} onPress={() => onChange(v)} style={{ minHeight: 46, justifyContent: 'center', paddingHorizontal: 18, borderRadius: 23, backgroundColor: v === value ? C.brand : C.soft }}><T bold color={v === value ? C.white : C.ink}>{label}</T></Pressable>)}
+      {options.map(([choice, label]) => (
+        <Pressable
+          key={choice}
+          accessibilityRole="radio"
+          accessibilityState={{ checked: choice === value }}
+          onPress={() => onChange(choice)}
+          style={{
+            minHeight: 46,
+            justifyContent: 'center',
+            paddingHorizontal: 18,
+            borderRadius: 23,
+            backgroundColor: choice === value ? colors.brand : colors.soft,
+          }}
+        >
+          <AppText bold color={choice === value ? colors.white : colors.ink}>
+            {label}
+          </AppText>
+        </Pressable>
+      ))}
     </View>
   );
 }
-export const LangPick = () => <Pick value={useLang()} onChange={setLang} options={LANGS} />;
-export const Field = ({ label, ...p }: TextInputProps & { label: string }) => <View style={{ gap: 6 }}><T bold>{label}</T><TextInput accessibilityLabel={label} placeholderTextColor={C.mute} {...p} style={[s.input, p.style]} /></View>;
-export const Row = ({ children }: { children: ReactNode }) => <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>{children}</View>;
+export const LanguagePicker = () => <ChoiceButtons value={useLang()} onChange={setLang} options={LANGS} />;
+export const Field = ({ label, ...inputProps }: TextInputProps & { label: string }) => (
+  <View style={{ gap: 6 }}>
+    <AppText bold>{label}</AppText>
+    <TextInput
+      accessibilityLabel={label}
+      placeholderTextColor={colors.mute}
+      {...inputProps}
+      style={[styles.input, inputProps.style]}
+    />
+  </View>
+);
+export const ButtonRow = ({ children }: { children: ReactNode }) => (
+  <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>{children}</View>
+);
 /** Keeps a phone number left to right inside Urdu text. */
-export const ltr = (x: string) => `\u2066${x}\u2069`;
-export const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+export const leftToRight = (text: string) => `\u2066${text}\u2069`;
+export const time = (isoTime: string) =>
+  new Date(isoTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 export const page = { padding: 22, gap: 14 } as const;
 
-const s = StyleSheet.create({
-  btn: { minHeight: 58, borderRadius: 18, paddingHorizontal: 18, paddingVertical: 10, justifyContent: 'center' },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 12, paddingHorizontal: 22, borderBottomWidth: 1, borderBottomColor: C.line },
-  pick: { flexDirection: 'row', backgroundColor: C.soft, borderRadius: 16, padding: 4, gap: 4 },
+const styles = StyleSheet.create({
+  btn: {
+    minHeight: 58,
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    justifyContent: 'center',
+  },
+  item: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 68,
+    paddingVertical: 12,
+    paddingHorizontal: 22,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+  },
+  pick: { flexDirection: 'row', backgroundColor: colors.soft, borderRadius: 16, padding: 4, gap: 4 },
   opt: { flex: 1, minHeight: 46, borderRadius: 12, justifyContent: 'center', paddingHorizontal: 4 },
-  input: { minHeight: 58, borderRadius: 16, backgroundColor: C.soft, paddingHorizontal: 16, fontSize: 20, color: C.ink },
+  input: {
+    minHeight: 58,
+    borderRadius: 16,
+    backgroundColor: colors.soft,
+    paddingHorizontal: 16,
+    fontSize: 20,
+    color: colors.ink,
+  },
 });

@@ -18,6 +18,23 @@ class CrashModule : Module() {
   @SuppressLint("BatteryLife")
   override fun definition() = ModuleDefinition {
     Name("CrashDetector")
+    OnCreate { context?.let { LockScreen.watch(it, appContext.currentActivity) } }
+    OnActivityEntersForeground { context?.let { LockScreen.watch(it, appContext.currentActivity) } }
+
+    // Calls and emergencies while the app is closed: see IncomingAlert.
+    Function("setAppIsOpen") { open: Boolean, lang: String ->
+      IncomingAlert.appIsOpen = open
+      context?.let { Safety.prefs(it).edit().putString("lang", lang).apply() }
+      Unit
+    }
+    Function("stopRinging") { kind: String -> context?.let { IncomingAlert.stop(it, kind) }; Unit }
+    Function("callIsRinging") { IncomingAlert.callIsRinging() }
+    Function("sirenIsOn") { IncomingAlert.sirenIsOn }
+    Function("leaveLockScreen") { LockScreen.leave() }
+    Function("canFillScreen") { context?.let { PhoneSettings.canFillScreen(it) } ?: true }
+    Function("openFillScreen") { context?.let { PhoneSettings.openFillScreen(it) }; Unit }
+    Function("hasAutostart") { PhoneSettings.hasAutostart() }
+    Function("openAutostart") { context?.let { PhoneSettings.openAutostart(it) }; Unit }
 
     /** Saved on the phone, so the service follows the parent's settings without the app. */
     Function("configure") { level: Int, always: Boolean, trip: Boolean, name: String, contacts: List<String>, lang: String, smsLang: String ->

@@ -15,23 +15,52 @@ test('checks and sender are separate, and the sender waits for its secrets', asy
     create function net.http_post(url text, headers jsonb, body jsonb) returns bigint language sql as $$ insert into net.calls values (url, headers); select 1::bigint $$;
     create table cron.job(jobname text primary key, command text);
     create function cron.schedule(n text, s text, c text) returns bigint language sql as $$ insert into cron.job values (n, c) on conflict (jobname) do update set command = c; select 1::bigint $$;`);
-  const ran = async () => (await db.query<any>(readFileSync('supabase/already_run.sql', 'utf8'))).rows[0].result;
+  const ran = async () =>
+    (await db.query<any>(readFileSync('supabase/already_run.sql', 'utf8'))).rows[0].result;
   const seen = [await ran()];
   for (const f of readdirSync('supabase/migrations').sort()) {
     await db.exec(readFileSync(`supabase/migrations/${f}`, 'utf8').replace(/create extension[^;]*;/g, ''));
     seen.push(await ran());
   }
-  assert.deepEqual(seen, ['RAN::END', 'RAN:001:END', 'RAN:001 002:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END', 'RAN:001 002 003:END']);
+  assert.deepEqual(seen, [
+    'RAN::END',
+    'RAN:001:END',
+    'RAN:001 002:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+  ]);
   await db.exec('grant update on controls to authenticated'); // an unfinished or changed 001 must stop the setup
   assert.match(await ran(), /999/);
   const jobs = (await db.query<any>('select * from cron.job order by jobname')).rows;
-  assert.deepEqual(jobs.map((j) => j.command), ['select public.run_checks()', 'select public.check_outings()', 'select public.kick_push()']);
+  assert.deepEqual(
+    jobs.map((j) => j.command),
+    ['select public.run_checks()', 'select public.check_outings()', 'select public.kick_push()'],
+  );
 
   const calls = async () => (await db.query<any>('select * from net.calls')).rows;
-  const note = () => db.query(`insert into notifications(phone, title, body, kind) values ('+920000000001','a','b','sos')`);
-  await note(); for (const j of jobs) await db.exec(j.command);
+  const note = () =>
+    db.query(`insert into notifications(phone, title, body, kind) values ('+920000000001','a','b','sos')`);
+  await note();
+  for (const j of jobs) await db.exec(j.command);
   assert.equal((await calls()).length, 0);
-  await db.exec(`insert into vault.decrypted_secrets values ('push_url','https://x/push'),('push_secret','s')`);
+  await db.exec(
+    `insert into vault.decrypted_secrets values ('push_url','https://x/push'),('push_secret','s')`,
+  );
   await note();
   const c = await calls();
   assert.equal(c.length, 1);

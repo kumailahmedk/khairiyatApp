@@ -29,6 +29,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",
     "@types/react": "~19.3.0",
+    "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "~6.0.3"
   },
@@ -40,7 +41,8 @@
     "test": "tsx --test tests/*.test.ts",
     "test:kotlin": "sh tests/kotlin.sh",
     "typecheck": "tsc --noEmit",
-    "supabase:setup": "bash supabase/setup.sh"
+    "supabase:setup": "bash supabase/setup.sh",
+    "format": "prettier --write App.tsx index.ts \"src/**/*.{ts,tsx}\" modules/crash-detector/index.ts supabase/functions/push/index.ts \"plugins/*.js\" \"tests/*.ts\""
   },
   "private": true
 }
