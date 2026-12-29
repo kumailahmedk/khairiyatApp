@@ -30,8 +30,10 @@ export function Child({
   now,
   reload,
   call,
+  liveVideo,
 }: {
   call: () => void;
+  liveVideo: () => void; // start a live video that the parents can watch, with the camera shown openly
   me: Profile;
   data: Family;
   now: number;
@@ -134,6 +136,12 @@ export function Child({
           }}
         />
       </ButtonRow>
+      <Button
+        kind="danger"
+        icon="video"
+        label={translate('Show live video', 'لائیو ویڈیو دکھاؤ', 'Live video dikhao')}
+        onPress={liveVideo}
+      />
     </View>
   );
   if (isAnswered && next)

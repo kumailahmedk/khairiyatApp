@@ -12,7 +12,7 @@ test('checks and sender are separate, and the sender waits for its secrets', asy
     create function auth.jwt() returns jsonb language sql stable as $$ select null::jsonb $$;
     create table vault.decrypted_secrets(name text, decrypted_secret text);
     create table net.calls(url text, headers jsonb);
-    create function net.http_post(url text, headers jsonb, body jsonb) returns bigint language sql as $$ insert into net.calls values (url, headers); select 1::bigint $$;
+    create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds int default 5000) returns bigint language sql as $$ insert into net.calls values (url, headers); select 1::bigint $$;
     create table cron.job(jobname text primary key, command text);
     create function cron.schedule(n text, s text, c text) returns bigint language sql as $$ insert into cron.job values (n, c) on conflict (jobname) do update set command = c; select 1::bigint $$;`);
   const ran = async () =>
@@ -26,6 +26,11 @@ test('checks and sender are separate, and the sender waits for its secrets', asy
     'RAN::END',
     'RAN:001:END',
     'RAN:001 002:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
     'RAN:001 002 003:END',
     'RAN:001 002 003:END',
     'RAN:001 002 003:END',
@@ -65,4 +70,11 @@ test('checks and sender are separate, and the sender waits for its secrets', asy
   const c = await calls();
   assert.equal(c.length, 1);
   assert.equal(c[0].headers['x-push-secret'], 's');
+
+  // "npm run check" must work on the finished database.
+  await db.exec(
+    `create table if not exists net._http_response(id int, status_code int, error_msg text); alter table cron.job add column if not exists active boolean default true`,
+  );
+  const report = (await db.query<any>(readFileSync('supabase/check.sql', 'utf8'))).rows;
+  assert.ok(report.some((row) => row.what.startsWith('jobs') && row.result.includes('khairiyat-push')));
 });

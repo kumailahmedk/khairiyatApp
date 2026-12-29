@@ -56,6 +56,11 @@ before(async () => {
     '017_clear_group',
     '018_secret_word',
     '019_ring_when_closed',
+    '020_iphone_without_push',
+    '021_alert_health',
+    '022_dead_token',
+    '023_live_video',
+    '024_web_push',
   ])
     await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
   for (const u of [MOM, KID, SIS, STRANGER, DAD]) await db.query('insert into auth.users values ($1)', [u]);
@@ -558,6 +563,59 @@ test('the siren test comes later, and the sender knows which phones ring', async
     ],
   );
   await denied(as(MOM, 'select * from claim_notifications()'));
+});
+
+test('an iPhone without push reads only its own notices', async () => {
+  await db.query('delete from push_tokens where user_id = $1', [MOM]);
+  await db.query('delete from notifications where user_id = $1', [MOM]);
+  assert.equal((await as(MOM, 'select test_siren(true) known'))[0].known, true);
+  const pending = async (user: string) => as(user, 'select * from my_pending()');
+  assert.ok(
+    !(await pending(MOM)).some((row) => row.title.startsWith('Test') || row.title.startsWith('ٹیسٹ')),
+  );
+  await db.query(`update notifications set send_after = now() where user_id = $1 and sent_at is null`, [MOM]);
+  const [last] = (await pending(MOM)).slice(-1);
+  assert.equal(last.kind, 'alarm');
+  assert.ok(!(await pending(KID)).some((row) => row.id === last.id));
+  await db.query(`update notifications set send_after = now() - interval '3 minutes' where id = $1`, [
+    last.id,
+  ]);
+  assert.ok(!(await pending(MOM)).some((row) => row.id === last.id));
+});
+
+test('alert health tells the reason, only about the own phone', async () => {
+  await as(MOM, `select set_push_token('ExponentPushToken[m]', true)`);
+  const health = async (user: string) => (await as(user, 'select alert_health() h'))[0].h;
+  assert.deepEqual([(await health(MOM)).token, (await health(MOM)).secrets], [true, false]);
+  const { id: noticeId } = await one(
+    `insert into notifications(user_id, title, body, kind, sent_at) values ($1, 'a', 'b', 'chat', now()) returning id`,
+    [MOM],
+  );
+  await db.query(`select note_problem($1, 'InvalidCredentials: x')`, [noticeId]);
+  assert.equal((await health(MOM)).problem, 'InvalidCredentials: x');
+  assert.equal((await health(KID)).problem, null);
+  await denied(as(MOM, `select note_problem(1, 'x')`));
+});
+
+test('a dead address is remembered until the phone brings a new one', async () => {
+  await as(MOM, `select set_push_token('ExponentPushToken[m]', true)`);
+  const isDead = async () => (await as(MOM, 'select my_token_is_dead() d'))[0].d;
+  const sent = async (when: string) =>
+    (
+      await one(
+        `insert into notifications(user_id, title, body, kind, sent_at) values ($1,'a','b','chat',${when}) returning id`,
+        [MOM],
+      )
+    ).id;
+  const refuse = (noticeId: number) =>
+    db.query(`select note_problem($1, 'DeviceNotRegistered: gone')`, [noticeId]);
+  await refuse(await sent(`now() - interval '1 hour'`)); // about the old address
+  assert.equal(await isDead(), false);
+  await refuse(await sent(`now() + interval '1 second'`));
+  assert.equal(await isDead(), true);
+  assert.equal((await as(MOM, 'select alert_health() h'))[0].h.token, false);
+  await as(MOM, `select set_push_token('ExponentPushToken[m]', true)`); // Expo keeps its own name for the phone
+  assert.equal(await isDead(), false);
 });
 
 // Last, because the child's id changes.

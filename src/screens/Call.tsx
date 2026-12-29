@@ -146,8 +146,10 @@ export function CallMenu({
 }
 
 type Phase = 'incoming' | 'opening' | 'ringing' | 'joining' | 'on' | 'over';
-export type Active = { id: string; other: Profile; offer?: string }; // with an offer, it is a call to this phone
+// With an offer, it is a call coming in to this phone. With video, the phone that starts it sends its camera.
+export type Active = { id: string; other: Profile; offer?: string; video?: boolean };
 export const newCall = (other: Profile): Active => ({ id: randomUUID(), other });
+export const newVideoCall = (other: Profile): Active => ({ id: randomUUID(), other, video: true });
 
 /** One call from start to end. The server row says what the other phone did; the page carries the sound. */
 export function CallScreen({ call, close }: { call: Active; close: () => void }) {
@@ -158,6 +160,8 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
   const [mute, setMute] = useState(false);
   const [secs, setSecs] = useState(0);
   const webView = useRef<WebView<object>>(null);
+  // The child who starts a live video sends their camera; the parent who answers only watches and talks back.
+  const sendingCamera = !!call.video && !call.offer;
   const placed = useRef(!!call.offer);
   const phaseNow = useRef(phase);
   phaseNow.current = phase;
@@ -355,10 +359,15 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
     if (pageMessage.state || pageMessage.error || pageMessage.heard)
       seen.current.push(pageMessage.state ?? pageMessage.error ?? 'heard');
     try {
-      if (pageMessage.ready) host(call.offer ? { offer: call.offer } : { start: true });
+      if (pageMessage.ready) host(call.offer ? { offer: call.offer } : { start: true, video: !!call.video });
       if (pageMessage.offer) {
         placed.current = true;
-        await rpc('call_start', { p_id: call.id, p_to: call.other.id, p_offer: pageMessage.offer });
+        await rpc('call_start', {
+          p_id: call.id,
+          p_to: call.other.id,
+          p_offer: pageMessage.offer,
+          p_video: !!call.video,
+        });
         if (phaseNow.current === 'opening') setPhase('ringing');
         else await rpc('call_end', { p_id: call.id });
       }
@@ -377,11 +386,17 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
         if (phaseNow.current !== 'on')
           over(
             pageMessage.error === 'NotAllowedError'
-              ? translate(
-                  'Allow the microphone for calls.',
-                  'کال کے لیے مائیک کی اجازت دیں۔',
-                  'Call ke liye mic ki ijazat dein.',
-                )
+              ? call.video
+                ? translate(
+                    'Allow the camera and microphone.',
+                    'کیمرا اور مائیک کی اجازت دیں۔',
+                    'Camera aur mic ki ijazat dein.',
+                  )
+                : translate(
+                    'Allow the microphone for calls.',
+                    'کال کے لیے مائیک کی اجازت دیں۔',
+                    'Call ke liye mic ki ijazat dein.',
+                  )
               : failed,
           );
       }
@@ -416,23 +431,77 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
         bottom: 0,
         left: 0,
         right: 0,
-        backgroundColor: colors.brand,
+        backgroundColor: call.video ? colors.black : colors.brand,
         zIndex: 8,
         padding: 24,
         paddingBottom: 32,
       }}
     >
       <StatusBar style="light" />
-      <View style={{ flex: 1, justifyContent: 'center', gap: 12 }} accessibilityLiveRegion="polite">
-        <AppText size="huge" center color={colors.white}>
-          {call.other.name}
-        </AppText>
-        <AppText size="big" center color={colors.white}>
-          {statusText}
-        </AppText>
-      </View>
+      {call.video ? (
+        // The live video fills the screen. A clear red banner keeps it honest: the child always sees the camera
+        // is on and who is watching. The empty space below pushes the buttons to the bottom, over the picture.
+        <>
+          <View
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              alignItems: 'center',
+              paddingTop: 48,
+              zIndex: 3,
+            }}
+            pointerEvents="none"
+            accessibilityLiveRegion="polite"
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: 'rgba(0,0,0,0.55)',
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: 20,
+              }}
+            >
+              <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.red }} />
+              <AppText size="small" bold color={colors.white}>
+                {sendingCamera
+                  ? translate(
+                      `Camera on — ${call.other.name} can see`,
+                      `کیمرا آن ہے — ${call.other.name} دیکھ رہے ہیں`,
+                      `Camera on hai — ${call.other.name} dekh rahe hain`,
+                    )
+                  : `${call.other.name} — ${translate('live', 'لائیو', 'live')}`}
+              </AppText>
+            </View>
+            <AppText size="small" center color={colors.white} style={{ marginTop: 8, opacity: 0.9 }}>
+              {statusText}
+            </AppText>
+          </View>
+          <View style={{ flex: 1 }} pointerEvents="box-none" />
+        </>
+      ) : (
+        <View style={{ flex: 1, justifyContent: 'center', gap: 12 }} accessibilityLiveRegion="polite">
+          <AppText size="huge" center color={colors.white}>
+            {call.other.name}
+          </AppText>
+          <AppText size="big" center color={colors.white}>
+            {statusText}
+          </AppText>
+        </View>
+      )}
       {(call.offer ? phase === 'joining' || phase === 'on' : micAllowed && phase !== 'over') && (
-        <View style={{ width: 1, height: 1, opacity: 0.01 }}>
+        <View
+          pointerEvents="none"
+          style={
+            call.video
+              ? { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }
+              : { width: 1, height: 1, opacity: 0.01 }
+          }
+        >
           <WebView<object>
             ref={webView}
             originWhitelist={['*']}
@@ -441,6 +510,7 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
             mediaPlaybackRequiresUserAction={false}
             allowsInlineMediaPlayback
             mediaCapturePermissionGrantType="grant"
+            style={{ backgroundColor: colors.black }}
             onMessage={(messageEvent) => {
               onMessage(messageEvent.nativeEvent.data);
             }}
@@ -453,7 +523,11 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
             <Button
               kind="white"
               icon="phone"
-              label={translate('Answer', 'بات کریں', 'Baat karein')}
+              label={
+                call.video
+                  ? translate('Watch', 'دیکھیں', 'Dekhein')
+                  : translate('Answer', 'بات کریں', 'Baat karein')
+              }
               onPress={async () => {
                 stopSound();
                 Vibration.cancel();
@@ -491,6 +565,13 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
           </>
         ) : (
           <>
+            {sendingCamera && (phase === 'on' || phase === 'ringing') && (
+              <Button
+                kind="white"
+                label={translate('Flip camera', 'کیمرا بدلیں', 'Camera badlein')}
+                onPress={() => host({ flip: true })}
+              />
+            )}
             {phase === 'on' && (
               <Button
                 kind="white"
@@ -507,7 +588,11 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
             )}
             <Button
               kind="danger"
-              label={translate('Hang up', 'کال کاٹیں', 'Call kaatein')}
+              label={
+                call.video
+                  ? translate('Stop', 'بند کریں', 'Band karein')
+                  : translate('Hang up', 'کال کاٹیں', 'Call kaatein')
+              }
               onPress={() => {
                 over(ended);
                 close();

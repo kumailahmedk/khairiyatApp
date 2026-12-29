@@ -135,3 +135,56 @@ export const outdated = (
       (!location || now - Date.parse(location.at) > 120_000)
     );
   });
+
+// ---------- notices on an iPhone without push (src/iphoneWatch.ts) ----------
+export type PendingNotice = { id: number; title: string; body: string; kind: string; age_seconds: number };
+const SILENT_KINDS = ['locate', 'sms', 'call_end'];
+/** What to show now. Whatever came while the app was still open has been seen already. */
+export function dueNotices(pending: PendingNotice[], shownIds: Set<number>, secondsInBackground: number) {
+  const fresh = pending.filter(
+    (notice) => !shownIds.has(notice.id) && notice.age_seconds <= secondsInBackground,
+  );
+  const lastCallEnd = Math.max(
+    0,
+    ...fresh.filter((notice) => notice.kind === 'call_end').map((notice) => notice.id),
+  );
+  return {
+    toShow: fresh.filter(
+      (notice) =>
+        !SILENT_KINDS.includes(notice.kind) &&
+        !(notice.kind === 'call' && (notice.id < lastCallEnd || notice.age_seconds > 55)),
+    ),
+    callEnded: lastCallEnd > 0,
+    needsSync: fresh.some((notice) => ['locate', 'sms', 'ask', 'controls'].includes(notice.kind)),
+  };
+}
+/** ring.wav lasts 21 seconds and siren.wav 9. */
+export const repeatPlan = (notice: PendingNotice) =>
+  notice.kind === 'call'
+    ? { times: 1, everyMs: 22_000 }
+    : notice.kind === 'alarm'
+      ? { times: 7, everyMs: 11_000 }
+      : null;
+
+// ---------- can alerts reach this phone? ----------
+export type AlertHealth = {
+  secrets: boolean;
+  server_answer: number | null;
+  server_error: string | null;
+  token: boolean;
+  waiting: number;
+  problem: string | null;
+};
+/** The first broken link between the server and this phone, with a code to look it up. null when all is well. */
+export function brokenLink(
+  health: AlertHealth,
+  polls: boolean,
+): { where: 'server' | 'phone'; code: string } | null {
+  if (polls) return null; // an iPhone without push asks by itself
+  if (!health.secrets) return { where: 'server', code: 'A' };
+  if (health.server_answer !== 200)
+    return { where: 'server', code: `B ${health.server_answer ?? health.server_error ?? 'no answer'}` };
+  if (!health.token) return { where: 'phone', code: 'C' };
+  if (health.problem) return { where: 'server', code: `D ${health.problem}` };
+  return health.waiting > 0 ? { where: 'server', code: `E ${health.waiting}` } : null;
+}

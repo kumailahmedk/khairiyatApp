@@ -32,7 +32,20 @@ fi
 sb db push --remote="$REF" --include-all
 echo "5/6 Push function"
 sb secrets set --env-file "$TMP" --remote="$REF"
-sb functions deploy push --use-api --remote="$REF"
+sb functions deploy push --use-api --no-verify-jwt --remote="$REF"
+
+# "db push" does not always change a secret that exists already. Then the database and the function had different
+# ones, and every alert was refused without a word. So it is written here each time.
+SECRET_SQL="$(mktemp)"; trap 'rm -f "$TMP" "$SECRET_SQL"' EXIT
+cat > "$SECRET_SQL" <<SQL
+do \$\$ declare found_id uuid; begin
+  select id into found_id from vault.secrets where name = 'push_url';
+  if found_id is null then perform vault.create_secret('$PUSH_URL', 'push_url'); else perform vault.update_secret(found_id, '$PUSH_URL'); end if;
+  select id into found_id from vault.secrets where name = 'push_secret';
+  if found_id is null then perform vault.create_secret('$PUSH_SECRET', 'push_secret'); else perform vault.update_secret(found_id, '$PUSH_SECRET'); end if;
+end \$\$;
+SQL
+sb db query --remote="$REF" --file "$SECRET_SQL"
 
 echo "6/6 App ki .env file"
 if [ -f .env ]; then echo ".env pehle se hai, usay nahi chhera."
@@ -46,4 +59,11 @@ else
 fi
 echo; echo "Check: neeche teen jobs nazar aani chahiyein"
 sb db query --remote="$REF" --read-only "select jobname, active from cron.job where jobname like 'khairiyat%'"
+
+echo; echo "Check: kya database push function tak pohanchta hai?"
+sb db query --remote="$REF" "select public.kick_push()" >/dev/null
+sleep 12
+ANSWER="$(sb db query --remote="$REF" --read-only "select 'ANSWER:' || coalesce((select coalesce(status_code::text, 'timeout') from net._http_response order by id desc limit 1), 'none') || ':END' as answer" 2>&1 | grep -oE 'ANSWER:[a-z0-9]+:END' | head -1 || true)"
+if [ "$ANSWER" = "ANSWER:200:END" ]; then echo "Alerts ka raasta: THEEK (200)"
+else echo "Alerts ka raasta: MASLA ($ANSWER). Yeh line aur 'npm run check' ka jawab Claude ko dikhayein."; fi
 echo "Supabase tayyar hai."

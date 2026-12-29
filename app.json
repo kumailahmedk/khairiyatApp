@@ -15,6 +15,7 @@
       },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
+        "NSCameraUsageDescription": "Khairiyat uses the camera only when your child chooses to show you live video in an emergency. The camera never turns on from your side.",
         "LSApplicationQueriesSchemes": [
           "tel"
         ]
@@ -42,7 +43,8 @@
         "android.permission.FOREGROUND_SERVICE_LOCATION",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.CAMERA"
       ]
     },
     "plugins": [
@@ -53,9 +55,9 @@
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true,
           "isIosBackgroundLocationEnabled": true,
-          "locationAlwaysAndWhenInUsePermission": "Khairiyat shares your location with your family at any time, on trips and in an emergency, even when the app is closed.",
-          "locationAlwaysPermission": "Khairiyat shares your location with your family at any time, on trips and in an emergency, even when the app is closed.",
-          "locationWhenInUsePermission": "Khairiyat shares your location with your family at any time, on trips and in an emergency, even when the app is closed."
+          "locationAlwaysAndWhenInUsePermission": "A child's phone shares its location with the family at any time, on trips and in an emergency, even when the app is closed. On a parent's phone it only keeps Khairiyat awake for calls and alerts.",
+          "locationAlwaysPermission": "A child's phone shares its location with the family at any time, on trips and in an emergency, even when the app is closed. On a parent's phone it only keeps Khairiyat awake for calls and alerts.",
+          "locationWhenInUsePermission": "A child's phone shares its location with the family at any time, on trips and in an emergency, even when the app is closed. On a parent's phone it only keeps Khairiyat awake for calls and alerts."
         }
       ],
       [

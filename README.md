@@ -144,3 +144,7 @@ Phone USB se lagayein (USB debugging on) aur `bash install-phone.sh` chalayein. 
 | `supabase/migrations/` | Database. Chali hui file ko na badlein, nayi file banayein |
 
 Code ek jaisa rakhne ke liye: `npm run format`.
+
+## iPhone, background mein
+
+Paid Apple account ke baghair push nahi hota. `src/iphoneWatch.ts` app ko background mein jagaye rakhta hai aur har 6 second mein server se poochta hai. App ko swipe kar ke band karne se yeh ruk jata hai. Paid account par (`bash build.sh TEAMID`) push khud lag jata hai aur yeh band ho jata hai.

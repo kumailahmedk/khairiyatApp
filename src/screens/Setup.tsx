@@ -16,10 +16,13 @@ import {
   sync,
 } from '../background';
 import { translate } from '../i18n';
+import { type AlertHealth, brokenLink } from '../policy';
+import { keepAwake, lastWatch, watchesByItself } from '../iphoneWatch';
 import { rpc } from '../supabase';
-import { Button, colors, PageHeader, Hero, Icon, ListItem, page, AppText } from '../ui';
+import { Button, colors, PageHeader, Hero, Icon, ListItem, page, AppText, time } from '../ui';
 
-export type Need = 'notify' | 'location' | 'sms' | 'mic' | 'rides' | 'battery' | 'fillscreen' | 'autostart';
+export type Need =
+  'notify' | 'location' | 'sms' | 'mic' | 'rides' | 'battery' | 'fillscreen' | 'autostart' | 'awake';
 /** Which permissions are still missing on this phone. Location, SMS and riding are only for a child. Checked again whenever the app opens. */
 const canNotify = async () => {
   const permission = await Notifications.getPermissionsAsync();
@@ -46,6 +49,8 @@ export function useNeeds(crashOn: boolean, child = true) {
       ))
     )
       missing.push('mic');
+    if (!child && watchesByItself() && !(await Location.getForegroundPermissionsAsync()).granted)
+      missing.push('awake');
     if (crashOn && crashService && !crashService.rides) missing.push('rides');
     // A closed app must be able to ring for a call or an emergency, on every Android phone.
     if (!phoneSettings.canFillScreen()) missing.push('fillscreen');
@@ -109,6 +114,10 @@ const allow: Record<Need, () => Promise<unknown>> = {
         ]);
     if (!background.granted && !background.canAskAgain) await Linking.openSettings();
   },
+  awake: async () => {
+    await allow.location();
+    await keepAwake();
+  },
   sms: () => PermissionsAndroid.request('android.permission.SEND_SMS'), // a refusal shows the steps below
   mic: async () => {
     const permission = await requestRecordingPermissionsAsync();
@@ -132,6 +141,7 @@ const LABEL: Record<Need, string> = {
   battery: 'Battery',
   fillscreen: 'Full screen notifications',
   autostart: 'Autostart',
+  awake: 'Location',
 };
 
 /** One permission per screen, each with its reason. */
@@ -166,6 +176,14 @@ export function Setup({
         `Khairiyat sends your location to your family every few minutes, on trips and in an emergency, even when the app is closed.\n\nOn the next screen, choose “${always}”.`,
         `خیریت ہر چند منٹ بعد، سفر میں اور ایمرجنسی میں آپ کی لوکیشن گھر والوں کو بھیجتا ہے، ایپ بند ہو تب بھی۔\n\nاگلی اسکرین پر “${always}” چنیں۔`,
         `Khairiyat har chand minute baad, safar mein aur emergency mein aap ki location ghar walon ko bhejta hai, app band ho tab bhi.\n\nAgli screen par “${always}” chunein.`,
+      ),
+    ],
+    awake: [
+      translate('Ring in the background', 'بیک گراؤنڈ میں بجنا', 'Background mein bajna'),
+      translate(
+        'An iPhone stops this app in the background unless it uses location. With this permission calls and alerts can still ring.\n\nYour location is not saved and not sent to anyone.\n\nDo not swipe the app away: just go to the Home screen or lock the phone.',
+        'آئی فون بیک گراؤنڈ میں ایپ کو روک دیتا ہے، جب تک وہ لوکیشن استعمال نہ کرے۔ اس اجازت سے کال اور الرٹ بج سکتے ہیں۔\n\nآپ کی لوکیشن نہ محفوظ ہوتی ہے نہ کسی کو جاتی ہے۔\n\nایپ کو سوائپ کر کے بند نہ کریں، بس ہوم اسکرین پر جائیں یا فون لاک کریں۔',
+        'iPhone background mein app ko rok deta hai, jab tak woh location istemal na kare. Is ijazat se call aur alert baj sakte hain.\n\nAap ki location na save hoti hai, na kisi ko jati hai.\n\nApp ko swipe kar ke band na karein, bas Home screen par jayein ya phone lock karein.',
       ),
     ],
     sms: [
@@ -246,7 +264,7 @@ export function Setup({
               ),
               ...(ios
                 ? [
-                    need === 'location'
+                    need === 'location' || need === 'awake'
                       ? translate(
                           'Tap Location, then “Always”. Also turn on Precise Location.',
                           'Location دبائیں، پھر “Always”۔ Precise Location بھی آن کریں۔',
@@ -345,6 +363,31 @@ export function Permissions({
 }) {
   const { needs, check, ready } = useNeeds(crashOn, child);
   const [open, setOpen] = useState<Need>();
+  const [health, setHealth] = useState<AlertHealth>();
+  useEffect(() => {
+    const load = () =>
+      rpc<AlertHealth>('alert_health')
+        .then(setHealth)
+        .catch((error) => console.warn('health', error));
+    savePushToken()
+      .catch((error) => console.warn('push', error))
+      .then(load);
+    const timer = setInterval(load, 10_000);
+    return () => clearInterval(timer);
+  }, []);
+  const broken = health && brokenLink(health, watchesByItself());
+  const [watch, setWatch] = useState<{ from: number; last: number } | null>(null);
+  useEffect(() => {
+    if (!watchesByItself()) return;
+    const load = () => {
+      lastWatch()
+        .then(setWatch)
+        .catch(() => {});
+    };
+    load();
+    const subscription = AppState.addEventListener('change', load);
+    return () => subscription.remove();
+  }, []);
   const [testResult, setTestResult] = useState<'coming' | 'unknown'>();
   useEffect(() => {
     if (open && ready && !needs.includes(open)) setOpen(undefined);
@@ -362,7 +405,7 @@ export function Permissions({
         ...(crashOn && crashStatus() ? ['rides' as const] : []),
         ...ringing,
       ]
-    : ['notify', 'mic', ...ringing];
+    : ['notify', 'mic', ...(watchesByItself() ? ['awake' as const] : []), ...ringing];
   const names: Record<Need, string> = {
     notify: translate('Notifications', 'اطلاعات', 'Notifications'),
     location: translate('Location', 'لوکیشن', 'Location'),
@@ -372,10 +415,11 @@ export function Permissions({
     battery: translate('Keep running', 'بیک گراؤنڈ میں چلنا', 'Background mein chalna'),
     fillscreen: translate('Calls on the full screen', 'کال پوری اسکرین پر', 'Call poori screen par'),
     autostart: 'Autostart',
+    awake: translate('Ring in the background', 'بیک گراؤنڈ میں بجنا', 'Background mein bajna'),
   };
   const testSiren = async () => {
-    await savePushToken();
-    const known = await rpc<boolean>('test_siren');
+    await savePushToken().catch((error) => console.warn('push', error));
+    const known = await rpc<boolean>('test_siren', watchesByItself() ? { p_polls: true } : {});
     setTestResult(known ? 'coming' : 'unknown');
   };
   return (
@@ -411,12 +455,53 @@ export function Permissions({
           {translate('Does this phone ring?', 'کیا یہ فون بجتا ہے؟', 'Kya yeh phone bajta hai?')}
         </AppText>
         <AppText>
+          {watchesByItself() &&
+            translate(
+              'On this iPhone, do not swipe the app away. Only lock the phone. ',
+              'اس آئی فون پر ایپ کو سوائپ کر کے بند نہ کریں، صرف فون لاک کریں۔ ',
+              'Is iPhone par app ko swipe kar ke band na karein, sirf phone lock karein. ',
+            )}
           {translate(
             'Press the button, then close the app and lock the phone. The siren must sound within about a minute.',
             'بٹن دبائیں، پھر ایپ بند کر کے فون لاک کر دیں۔ تقریباً ایک منٹ میں سائرن بجنا چاہیے۔',
             'Button dabayein, phir app band kar ke phone lock kar dein. Takreeban 1 minute mein siren bajna chahiye.',
           )}
         </AppText>
+        {health && (
+          <AppText bold color={broken ? colors.red : colors.brand}>
+            {!broken
+              ? translate(
+                  'The server can reach this phone',
+                  'سرور اس فون تک پہنچ رہا ہے',
+                  'Server is phone tak pohanch raha hai',
+                )
+              : broken.where === 'phone'
+                ? translate(
+                    'This phone is not connected for alerts. Turn on notifications and open the app again.',
+                    'یہ فون الرٹ کے لیے جڑا نہیں ہے۔ Notifications آن کر کے ایپ دوبارہ کھولیں۔',
+                    'Yeh phone alert ke liye jura hua nahi hai. Notifications on kar ke app dobara kholein.',
+                  )
+                : translate(
+                    'The server cannot send alerts now',
+                    'سرور ابھی الرٹ نہیں بھیج پا رہا',
+                    'Server abhi alert nahi bhej pa raha',
+                  )}
+          </AppText>
+        )}
+        {watch && (
+          <AppText size="small" mute>
+            {translate(
+              `Last time in the background: from ${time(new Date(watch.from).toISOString())}, still awake at ${time(new Date(watch.last).toISOString())}`,
+              `پچھلی بار بیک گراؤنڈ میں: ${time(new Date(watch.from).toISOString())} سے، ${time(new Date(watch.last).toISOString())} تک جاگتی رہی`,
+              `Pichli dafa background mein: ${time(new Date(watch.from).toISOString())} se, ${time(new Date(watch.last).toISOString())} tak jaagti rahi`,
+            )}
+          </AppText>
+        )}
+        {broken && (
+          <AppText size="small" mute selectable>
+            {`Code: ${broken.code}`}
+          </AppText>
+        )}
         <Button
           kind="main"
           label={translate('Test the siren', 'سائرن کا ٹیسٹ', 'Siren ka test')}

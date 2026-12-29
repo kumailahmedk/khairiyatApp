@@ -400,12 +400,22 @@ Notifications.setNotificationHandler({
   },
 });
 
+/** Whether Apple's or Google's push reaches this phone. Never true on an iPhone without a paid Apple account. */
+export const pushStatus = { connected: false };
 /** Tells the server where to send this phone's alerts. The question itself is asked on its own screen (Setup). */
 export async function savePushToken() {
   const projectId = Constants.expoConfig?.extra?.eas?.projectId;
   if (!projectId || !(await Notifications.getPermissionsAsync()).granted) return;
+  // Google threw this phone's address away. Asking again would return the same dead one, so it is given up first.
+  if (await rpc<boolean>('my_token_is_dead').catch(() => false))
+    await Notifications.unregisterForNotificationsAsync().catch((error) => console.warn('old token', error));
   const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-  await rpc('set_push_token', { p_token: token, p_rings: canRing });
+  await rpc('set_push_token', { p_token: token, p_rings: canRing }).catch((error) => {
+    // The server does not know p_rings yet (migration 019). Without this the phone would get nothing at all.
+    if (error?.code !== 'PGRST202') throw error;
+    return rpc('set_push_token', { p_token: token });
+  });
+  pushStatus.connected = true;
 }
 
 export async function registerBackground(role: Profile['role']) {

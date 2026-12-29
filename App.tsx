@@ -9,9 +9,10 @@ import { childTimers, parentTimer } from './src/remind';
 import { ChildAlarm, ParentAlarm } from './src/screens/Alarm';
 import { Auth } from './src/screens/Auth';
 import { Chat } from './src/screens/Chat';
-import { type Active, CallMenu, CallScreen, newCall } from './src/screens/Call';
+import { type Active, CallMenu, CallScreen, newCall, newVideoCall } from './src/screens/Call';
 import { Child } from './src/screens/Child';
 import { Parent } from './src/screens/Parent';
+import { keepAwake } from './src/iphoneWatch';
 import { Setup, useNeeds } from './src/screens/Setup';
 import { Settings, type SettingsPage } from './src/screens/Settings';
 import { configured, rows, rpc, supabase } from './src/supabase';
@@ -117,14 +118,30 @@ function Home({ me }: { me: Profile }) {
     registerBackground(me.role)
       .catch((error) => console.warn('setup', error))
       .then(savePushToken)
-      .catch((error) => console.warn('push', error));
+      .catch((error) => console.warn('push', error))
+      .then(keepAwake)
+      .catch((error) => console.warn('keep awake', error));
   }, [me.role]);
   useEffect(() => {
-    const update = () => setAppIsOpen(AppState.currentState === 'active');
+    const update = () => {
+      setAppIsOpen(AppState.currentState === 'active');
+      if (AppState.currentState === 'active') keepAwake().catch((error) => console.warn('keep awake', error));
+    };
     update();
     const subscription = AppState.addEventListener('change', update);
     return () => subscription.remove();
   }, [lang]);
+  // The phone got a new address from Google or Apple while the app was open.
+  useEffect(() => {
+    let lastAddress = '';
+    const subscription = Notifications.addPushTokenListener((address) => {
+      // Saving asks the phone for its address, which can call this again with the same one.
+      if (address.data === lastAddress) return;
+      lastAddress = address.data;
+      savePushToken().catch((error) => console.warn('push', error));
+    });
+    return () => subscription.remove();
+  }, []);
   const adultNeeds = useNeeds(false, false); // a child's screen asks for its own
   const [callMenuPeople, setCallMenuPeople] = useState<string[]>();
   const [activeCall, setActiveCall] = useState<Active>();
@@ -149,7 +166,7 @@ function Home({ me }: { me: Profile }) {
   useEffect(() => {
     if (!activeCall && incoming && caller) {
       setCallMenuPeople(undefined);
-      setActiveCall({ id: incoming.id, other: caller, offer: incoming.offer });
+      setActiveCall({ id: incoming.id, other: caller, offer: incoming.offer, video: incoming.video });
     }
   }, [activeCall, incoming, caller]);
   const unreadMessages = useMemo(
@@ -260,6 +277,10 @@ function Home({ me }: { me: Profile }) {
                 data.people.filter((person) => person.role !== 'child').map((person) => person.id),
               )
             }
+            liveVideo={() => {
+              const parent = data.people.find((person) => person.role !== 'child');
+              if (parent) setActiveCall(newVideoCall(parent));
+            }}
             me={me}
             data={data}
             now={now}

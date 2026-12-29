@@ -1,3 +1,5 @@
+import { brokenLink } from '../src/policy';
+import { dueNotices, repeatPlan } from '../src/policy';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -93,4 +95,40 @@ test('asks only for places that are old and may be seen', () => {
     ),
     ['b', 'e'],
   );
+});
+
+test('an iPhone without push shows each notice once, and no call that is over', () => {
+  const notice = (id: number, kind: string, age_seconds: number) => ({
+    id,
+    kind,
+    age_seconds,
+    title: 't',
+    body: 'b',
+  });
+  const shown = (pending: ReturnType<typeof notice>[], seen: number[] = [], background = 100) =>
+    dueNotices(pending, new Set(seen), background).toShow.map((item) => item.id);
+  assert.deepEqual(shown([notice(1, 'chat', 5), notice(2, 'alarm', 3)], [1]), [2]);
+  assert.deepEqual(shown([notice(1, 'chat', 50)], [], 10), []); // it came while the app was open
+  assert.deepEqual(shown([notice(1, 'call', 5), notice(2, 'call_end', 1), notice(3, 'chat', 1)]), [3]);
+  assert.deepEqual(shown([notice(1, 'call_end', 9), notice(2, 'call', 1)]), [2]); // called again
+  assert.deepEqual(shown([notice(1, 'call', 70), notice(2, 'locate', 1)]), []);
+  assert.equal(dueNotices([notice(2, 'locate', 1)], new Set(), 9).needsSync, true);
+  assert.equal(repeatPlan(notice(1, 'chat', 0)), null);
+});
+
+test('names the first broken link for alerts', () => {
+  const fine = {
+    secrets: true,
+    server_answer: 200,
+    server_error: null,
+    token: true,
+    waiting: 0,
+    problem: null,
+  };
+  assert.equal(brokenLink(fine, false), null);
+  assert.equal(brokenLink({ ...fine, secrets: false }, false)?.code, 'A');
+  assert.equal(brokenLink({ ...fine, server_answer: 401 }, false)?.code, 'B 401');
+  assert.equal(brokenLink({ ...fine, token: false }, false)?.where, 'phone');
+  assert.equal(brokenLink({ ...fine, problem: 'InvalidCredentials' }, false)?.code, 'D InvalidCredentials');
+  assert.equal(brokenLink({ ...fine, token: false }, true), null);
 });

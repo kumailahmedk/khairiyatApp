@@ -42,6 +42,7 @@
     "test:kotlin": "sh tests/kotlin.sh",
     "typecheck": "tsc --noEmit",
     "supabase:setup": "bash supabase/setup.sh",
+    "check": "bash supabase/check.sh",
     "format": "prettier --write App.tsx index.ts \"src/**/*.{ts,tsx}\" modules/crash-detector/index.ts supabase/functions/push/index.ts \"plugins/*.js\" \"tests/*.ts\""
   },
   "private": true

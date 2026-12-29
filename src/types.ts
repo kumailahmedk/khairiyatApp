@@ -19,6 +19,7 @@ export type Call = {
   status: 'ringing' | 'active' | 'declined' | 'missed' | 'ended';
   offer: string;
   answer: string | null;
+  video: boolean; // the caller is sending their camera, one way, with the sound
   at: string;
 };
 export type Controls = {

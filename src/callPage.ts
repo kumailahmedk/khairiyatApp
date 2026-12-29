@@ -1,38 +1,95 @@
-// The page that carries a call's sound. It runs in a hidden WebView, so the app needs no extra native code.
+// The page that carries a call's sound, and for a live video also the child's camera. It runs in a hidden
+// WebView for a plain call, and in a full-screen WebView for a video, so the app needs no extra native code.
 // It talks to CallScreen with short messages.
-// Two ways, at the same time: straight from phone to phone (WebRTC), and until that works, or when a mobile
-// network does not allow it, in small pieces through the server (8 kHz, like an ordinary phone call).
+// Two ways for the sound, at the same time: straight from phone to phone (WebRTC), and until that works, or
+// when a mobile network does not allow it, in small pieces through the server (8 kHz, like an ordinary call).
+// The video has only the direct way: on a network that blocks it the sound still gets through, the picture may not.
 export const STUN_SERVERS = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
 
-export const callPage = `<!doctype html><meta charset="utf-8"><audio id="speaker" autoplay playsinline></audio><script>
+export const callPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  video{position:absolute;background:#000}
+  .full{top:0;left:0;width:100%;height:100%;object-fit:cover}
+  .pip{right:10px;top:10px;width:96px;height:132px;border-radius:12px;border:2px solid #fff;object-fit:cover;z-index:2}
+  .quiet{left:0;top:0;width:1px;height:1px;opacity:0.01}
+  .gone{display:none}
+</style>
+<video id="remote" class="quiet" autoplay playsinline></video>
+<video id="local" class="gone" autoplay playsinline muted></video>
+<script>
 const RELAY_RATE = 8000;        // samples a second when the sound goes through the server
 const RELAY_PIECE = 1600;       // samples in one message: five messages a second
 const MAX_DELAY_SECONDS = 1.2;  // further behind than this, a piece is skipped
 
-let connection, microphone, audioContext;
+let connection, localStream, audioContext;
 let relayIsOpen = false, isDirect = false, hasHeardOther = false, nextPlayTime = 0;
+let hasLocalVideo = false, remoteHasVideo = false, facing = 'environment';
 
 const sendToApp = (message) => window.ReactNativeWebView.postMessage(JSON.stringify(message));
+const element = (id) => document.getElementById(id);
 
-async function openMicrophone() {
-  microphone = await navigator.mediaDevices.getUserMedia({
+// Decide which picture fills the screen: the camera on the phone that sends it, the picture coming in on the
+// phone that watches, and a plain call shows nothing. A hidden video still plays its sound.
+function layout() {
+  const remote = element('remote'), local = element('local');
+  if (remoteHasVideo) {
+    remote.className = 'full';
+    local.className = hasLocalVideo ? 'pip' : 'gone';
+  } else if (hasLocalVideo) {
+    local.className = 'full';
+    remote.className = 'quiet';
+  } else {
+    remote.className = 'quiet';
+    local.className = 'gone';
+  }
+}
+
+async function openMedia(wantVideo) {
+  localStream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: wantVideo ? { facingMode: facing } : false,
   });
+  hasLocalVideo = localStream.getVideoTracks().length > 0;
+  if (hasLocalVideo) {
+    const local = element('local');
+    local.srcObject = localStream;
+    local.style.transform = facing === 'user' ? 'scaleX(-1)' : 'none'; // the front camera is shown like a mirror
+  }
   audioContext = new (window.AudioContext || window.webkitAudioContext)();
   audioContext.resume();
   startRelayCapture();
 
   connection = new RTCPeerConnection({ iceServers: [{ urls: ${JSON.stringify(STUN_SERVERS)} }] });
-  microphone.getTracks().forEach((track) => connection.addTrack(track, microphone));
+  localStream.getTracks().forEach((track) => connection.addTrack(track, localStream));
   connection.ontrack = (event) => {
-    const speaker = document.getElementById('speaker');
-    speaker.srcObject = event.streams[0];
-    speaker.play().catch(() => {});
+    const remote = element('remote');
+    remote.srcObject = event.streams[0];
+    if (event.track.kind === 'video') remoteHasVideo = true;
+    layout();
+    remote.play().catch(() => {});
   };
   connection.onconnectionstatechange = () => {
     isDirect = connection.connectionState === 'connected';
     sendToApp({ state: connection.connectionState });
   };
+  layout();
+}
+
+// Change between the back camera (what is around the child, like a CCTV) and the front one (the child's face).
+async function flipCamera() {
+  if (!hasLocalVideo) return;
+  facing = facing === 'environment' ? 'user' : 'environment';
+  const fresh = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing } });
+  const newTrack = fresh.getVideoTracks()[0];
+  const sender = connection.getSenders().find((s) => s.track && s.track.kind === 'video');
+  if (sender) await sender.replaceTrack(newTrack);
+  const oldTrack = localStream.getVideoTracks()[0];
+  if (oldTrack) { localStream.removeTrack(oldTrack); oldTrack.stop(); }
+  localStream.addTrack(newTrack);
+  const local = element('local');
+  local.srcObject = localStream;
+  local.style.transform = facing === 'user' ? 'scaleX(-1)' : 'none';
 }
 
 // ---- mu-law: one byte for each sample, the format ordinary phone lines use
@@ -52,7 +109,7 @@ function decodeMuLaw(byte) {
   return (bits & 128 ? -sample : sample) / 32768;
 }
 
-// ---- the way through the server
+// ---- the way through the server (sound only)
 function startRelayCapture() {
   const recorder = audioContext.createScriptProcessor(2048, 1, 1);
   const inputPerOutput = audioContext.sampleRate / RELAY_RATE;
@@ -73,7 +130,7 @@ function startRelayCapture() {
       sendToApp({ sound: btoa(String.fromCharCode(...encoded.splice(0, RELAY_PIECE))) });
     }
   };
-  audioContext.createMediaStreamSource(microphone).connect(recorder);
+  audioContext.createMediaStreamSource(localStream).connect(recorder);
   recorder.connect(audioContext.destination); // it plays nothing, but without this it does not run
 }
 function playRelayedSound(base64) {
@@ -107,13 +164,13 @@ const allPathsFound = () => new Promise((resolve) => {
 async function host(command) {
   try {
     if (command.start) {
-      await openMicrophone();
+      await openMedia(!!command.video); // only the phone that starts the call sends its camera
       await connection.setLocalDescription(await connection.createOffer());
       await allPathsFound();
       sendToApp({ offer: connection.localDescription.sdp });
     }
     if (command.offer) {
-      await openMicrophone();
+      await openMedia(false); // the phone that answers only watches and talks, it never sends a camera
       await connection.setRemoteDescription({ type: 'offer', sdp: command.offer });
       await connection.setLocalDescription(await connection.createAnswer());
       await allPathsFound();
@@ -124,10 +181,11 @@ async function host(command) {
     }
     if (command.relay) relayIsOpen = true;
     if (command.sound) playRelayedSound(command.sound);
-    if (command.mute !== undefined) microphone.getTracks().forEach((track) => { track.enabled = !command.mute; });
+    if (command.flip) await flipCamera();
+    if (command.mute !== undefined) localStream.getAudioTracks().forEach((track) => { track.enabled = !command.mute; });
     if (command.stop) {
       relayIsOpen = false;
-      if (microphone) microphone.getTracks().forEach((track) => track.stop());
+      if (localStream) localStream.getTracks().forEach((track) => track.stop());
       if (connection) connection.close();
       if (audioContext) audioContext.close();
     }
