@@ -5,7 +5,6 @@ const readEnv = (name: string) => Deno.env.get(name) ?? '';
 const database = createClient(readEnv('SUPABASE_URL'), readEnv('SUPABASE_SERVICE_ROLE_KEY'));
 type QueuedNotification = {
   id: number;
-  user_id: string;
   token: string | null;
   phone: string | null;
   title: string;
@@ -13,10 +12,6 @@ type QueuedNotification = {
   kind: string;
   urgent: boolean;
   rings: boolean;
-  // A parent's Home Screen page on iPhone, set only when they added it and allowed notifications (see 024).
-  web_endpoint: string | null;
-  web_p256dh: string | null;
-  web_auth: string | null;
 };
 
 async function sendPush(rows: QueuedNotification[], sentTickets: Map<string, number>): Promise<number[]> {
@@ -109,50 +104,6 @@ async function checkReceipts(sentTickets: Map<string, number>) {
     if (receipt.status === 'error') await noteProblem(sentTickets.get(ticketId)!, receipt);
 }
 
-// Push to a parent's Home Screen page on iPhone, the free way to reach the app when it is swiped away. The library
-// is loaded here, inside a try, and not at the top: if it ever fails to load, only web push is skipped and the
-// phones and emergency contacts are still alerted. Silent, data-only kinds carry no message, so they are left out.
-const SILENT_KINDS = new Set(['sms', 'locate', 'call_end']);
-async function sendWebPush(rows: QueuedNotification[]) {
-  const publicKey = readEnv('VAPID_PUBLIC');
-  const privateKey = readEnv('VAPID_PRIVATE');
-  if (!publicKey || !privateKey) return; // web push is not set up on this project
-  let webpush;
-  try {
-    webpush = (await import('npm:web-push@3.6.7')).default;
-    webpush.setVapidDetails(readEnv('VAPID_SUBJECT') || 'mailto:help@khairiyat.app', publicKey, privateKey);
-  } catch (error) {
-    console.error('web-push load failed', error);
-    return;
-  }
-  await Promise.all(
-    rows.map(async (notification) => {
-      if (SILENT_KINDS.has(notification.kind)) return;
-      const subscription = {
-        endpoint: notification.web_endpoint!,
-        keys: { p256dh: notification.web_p256dh!, auth: notification.web_auth! },
-      };
-      const payload = JSON.stringify({
-        title: notification.title,
-        body: notification.body,
-        kind: notification.kind,
-      });
-      try {
-        await webpush.sendNotification(subscription, payload, {
-          TTL: notification.kind === 'call' ? 60 : 3600,
-          urgency: notification.urgent ? 'high' : 'normal',
-        });
-      } catch (error) {
-        const status = (error as { statusCode?: number }).statusCode;
-        // 404/410 mean Apple has forgotten this subscription: drop it so it is not tried again.
-        if (status === 404 || status === 410)
-          await database.rpc('web_push_dead', { p_endpoint: notification.web_endpoint });
-        else console.error('web push failed', notification.id, status, String(error).slice(0, 200));
-      }
-    }),
-  );
-}
-
 async function sendSms(notification: QueuedNotification): Promise<boolean> {
   if (!readEnv('TWILIO_SID')) {
     console.error('SMS not configured, contact was NOT alerted', notification.id);
@@ -210,7 +161,6 @@ Deno.serve(async (request) => {
   if (error) return new Response(error.message, { status: 500 });
   const rows = (data ?? []) as QueuedNotification[];
   const pushRows = rows.filter((notification) => notification.token);
-  const webRows = rows.filter((notification) => notification.web_endpoint);
   const smsRows = rows.filter((notification) => notification.phone && notification.kind !== 'whatsapp');
   const whatsAppRows = readEnv('WHATSAPP_TOKEN')
     ? rows.filter((notification) => notification.kind === 'whatsapp')
@@ -226,7 +176,6 @@ Deno.serve(async (request) => {
   );
   for (const notification of smsRows)
     if (!(await sendSms(notification).catch(() => false))) failed.push(notification.id);
-  if (webRows.length) await sendWebPush(webRows).catch((error) => console.error('web push batch', error));
   if (failed.length) await database.rpc('retry_notifications', { p_ids: failed });
   await checkReceipts(sentTickets).catch((error) => console.error('receipts', error));
   return Response.json({ sent: rows.length - failed.length, failed: failed.length });

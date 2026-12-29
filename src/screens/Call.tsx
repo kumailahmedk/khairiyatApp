@@ -169,7 +169,15 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
   const alive = useRef(0);
   const direct = useRef(false);
   const [code, setCode] = useState(''); // a short technical reason, shown small when a call fails
+  const [diag, setDiag] = useState(''); // live notes during a video call, so a problem can be seen and reported
   const seen = useRef<string[]>([]);
+  const noteSeen = useCallback(
+    (text: string) => {
+      seen.current.push(text);
+      if (call.video) setDiag(seen.current.slice(-6).join(' '));
+    },
+    [call.video],
+  );
   const host = useCallback(
     (command: object) =>
       webView.current?.injectJavaScript(
@@ -349,6 +357,7 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
       error?: string;
       sound?: string;
       heard?: boolean;
+      note?: string;
     };
     if (pageMessage.sound) {
       channel.current
@@ -356,8 +365,9 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
         .catch(() => {});
       return;
     }
+    if (pageMessage.note) noteSeen(pageMessage.note);
     if (pageMessage.state || pageMessage.error || pageMessage.heard)
-      seen.current.push(pageMessage.state ?? pageMessage.error ?? 'heard');
+      noteSeen(pageMessage.state ?? pageMessage.error ?? 'heard');
     try {
       if (pageMessage.ready) host(call.offer ? { offer: call.offer } : { start: true, video: !!call.video });
       if (pageMessage.offer) {
@@ -480,6 +490,17 @@ export function CallScreen({ call, close }: { call: Active; close: () => void })
             <AppText size="small" center color={colors.white} style={{ marginTop: 8, opacity: 0.9 }}>
               {statusText}
             </AppText>
+            {!!diag && (
+              <AppText
+                size="small"
+                center
+                color={colors.white}
+                style={{ marginTop: 4, opacity: 0.6 }}
+                selectable
+              >
+                {diag}
+              </AppText>
+            )}
           </View>
           <View style={{ flex: 1 }} pointerEvents="box-none" />
         </>

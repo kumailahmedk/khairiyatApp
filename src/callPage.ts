@@ -4,7 +4,20 @@
 // Two ways for the sound, at the same time: straight from phone to phone (WebRTC), and until that works, or
 // when a mobile network does not allow it, in small pieces through the server (8 kHz, like an ordinary call).
 // The video has only the direct way: on a network that blocks it the sound still gets through, the picture may not.
-export const STUN_SERVERS = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'];
+// STUN helps two phones find a direct path. On many mobile networks that path is blocked, so for the picture
+// (which, unlike the sound, has no server fallback) we also list free, public TURN servers that relay it. They
+// are best-effort and shared by many apps, so not guaranteed, but they let video connect across networks far more
+// often than STUN alone.
+export const ICE_SERVERS = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
+  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+  {
+    urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
 
 export const callPage = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
@@ -60,12 +73,16 @@ async function openMedia(wantVideo) {
   audioContext.resume();
   startRelayCapture();
 
-  connection = new RTCPeerConnection({ iceServers: [{ urls: ${JSON.stringify(STUN_SERVERS)} }] });
+  sendToApp({ note: hasLocalVideo ? 'cam-on' : wantVideo ? 'cam-FAIL' : 'audio' });
+  connection = new RTCPeerConnection({ iceServers: ${JSON.stringify(ICE_SERVERS)} });
   localStream.getTracks().forEach((track) => connection.addTrack(track, localStream));
   connection.ontrack = (event) => {
     const remote = element('remote');
     remote.srcObject = event.streams[0];
-    if (event.track.kind === 'video') remoteHasVideo = true;
+    if (event.track.kind === 'video') {
+      remoteHasVideo = true;
+      sendToApp({ note: 'got-video' });
+    }
     layout();
     remote.play().catch(() => {});
   };
@@ -80,16 +97,18 @@ async function openMedia(wantVideo) {
 async function flipCamera() {
   if (!hasLocalVideo) return;
   facing = facing === 'environment' ? 'user' : 'environment';
-  const fresh = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing } });
-  const newTrack = fresh.getVideoTracks()[0];
   const sender = connection.getSenders().find((s) => s.track && s.track.kind === 'video');
-  if (sender) await sender.replaceTrack(newTrack);
+  // Free the open camera first. Most phones have one camera unit, so the other side cannot open while this one is on.
   const oldTrack = localStream.getVideoTracks()[0];
   if (oldTrack) { localStream.removeTrack(oldTrack); oldTrack.stop(); }
+  const fresh = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing } });
+  const newTrack = fresh.getVideoTracks()[0];
+  if (sender) await sender.replaceTrack(newTrack);
   localStream.addTrack(newTrack);
   const local = element('local');
   local.srcObject = localStream;
   local.style.transform = facing === 'user' ? 'scaleX(-1)' : 'none';
+  sendToApp({ note: 'flip-' + facing });
 }
 
 // ---- mu-law: one byte for each sample, the format ordinary phone lines use
