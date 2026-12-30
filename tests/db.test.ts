@@ -60,6 +60,7 @@ before(async () => {
     '021_alert_health',
     '022_dead_token',
     '023_live_video',
+    '025_video_message',
   ])
     await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
   for (const u of [MOM, KID, SIS, STRANGER, DAD]) await db.query('insert into auth.users values ($1)', [u]);

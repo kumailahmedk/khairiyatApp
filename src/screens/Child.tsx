@@ -139,9 +139,21 @@ export function Child({
       <Button
         kind="danger"
         icon="video"
-        label={translate('Show live video', 'لائیو ویڈیو دکھاؤ', 'Live video dikhao')}
-        onPress={liveVideo}
+        label={translate('Send a video', 'ویڈیو بھیجو', 'Video bhejo')}
+        onPress={() => {
+          startAlarm('manual', 10, undefined, false, true);
+        }}
       />
+      {/*
+        LIVE VIDEO — kal ke liye rakha hai. Free mein video seedha phone-to-phone nahi jati (TURN server chahiye),
+        is liye abhi band hai. Jab koi TURN mil jaye, yeh button wapas on kar dein:
+        <Button
+          kind="danger"
+          icon="video"
+          label={translate('Show live video', 'لائیو ویڈیو دکھاؤ', 'Live video dikhao')}
+          onPress={liveVideo}
+        />
+      */}
     </View>
   );
   if (isAnswered && next)

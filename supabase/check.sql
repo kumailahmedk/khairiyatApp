@@ -5,6 +5,8 @@ union all select 'last answers of the push function (must be 200)', coalesce((se
 union all select 'phones connected for push', count(*)::text || ' (newer Android app: ' || count(*) filter (where rings)::text || ') of ' || (select count(*) from public.profiles) || ' people' from public.push_tokens
 union all select 'notices in the last day', count(*)::text || ', not sent: ' || count(*) filter (where sent_at is null)::text || ', refused: ' || count(*) filter (where problem is not null)::text from public.notifications where created_at > now() - interval '1 day'
 union all select 'last reasons', coalesce((select string_agg(problem, ' | ') from (select distinct problem from public.notifications where problem is not null and created_at > now() - interval '1 day' limit 3) p), 'none')
+union all select 'video clips stored (all time)', count(*)::text from public.sos_videos
+union all select 'alerts marked with video (last day)', count(*) filter (where video_at is not null)::text || ' of ' || count(*)::text || ' alerts' from public.sos where created_at > now() - interval '1 day'
 union all (select 'phone ' || row_number() over (order by p.role desc, p.created_at) || ', ' || p.role,
   case when t.user_id is null then 'NOT CONNECTED' when t.dead then 'DEAD ADDRESS: open the app on this phone' else 'connected' || case when t.rings then ', newer Android app' else '' end end
   || ', address saved ' || coalesce(to_char(t.saved_at at time zone 'Asia/Karachi', 'DD Mon HH24:MI'), 'never')

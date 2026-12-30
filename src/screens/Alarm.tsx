@@ -1,7 +1,9 @@
 import { getRecordingPermissionsAsync, useAudioRecorder } from 'expo-audio';
+import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import * as SMS from 'expo-sms';
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Linking, ScrollView, View } from 'react-native';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Alert, Linking, Modal, Pressable, ScrollView, View } from 'react-native';
 import {
   alarmStore,
   cancelAlarm,
@@ -19,6 +21,7 @@ import type { Contact, Profile, SosAlert } from '../types';
 import { StatusBar } from 'expo-status-bar';
 import { Button, colors, AppText } from '../ui';
 import { announce, playVoice, sendVoice, SMALL, startRecording, stopRecording, stopSound } from '../voice';
+import { getVideoFile, readClip, sendVideoMessage } from '../videoClip';
 
 const white = { color: colors.white, textAlign: 'center' as const };
 const FullScreen = ({ children }: { children: React.ReactNode }) => (
@@ -51,22 +54,6 @@ const needsHelp = (name: string, at?: { lat: number | null; lng: number | null }
   );
 };
 const call = (phoneNumber: string) => Linking.openURL('tel:' + phoneNumber);
-const Numbers = () => (
-  <>
-    <Button
-      kind="white"
-      icon="phone"
-      label={translate('Call Police 15', 'پولیس 15 کو کال', 'Police 15 ko call')}
-      onPress={() => call('15')}
-    />
-    <Button
-      kind="white"
-      icon="phone"
-      label={translate('Call Rescue 1122', 'ریسکیو 1122 کو کال', 'Rescue 1122 ko call')}
-      onPress={() => call('1122')}
-    />
-  </>
-);
 
 /** Child's side: the countdown, then who is coming. */
 export function ChildAlarm({
@@ -88,9 +75,24 @@ export function ChildAlarm({
   const offline = result && !result.online;
   const recorder = useAudioRecorder(SMALL);
   const [recording, setRecording] = useState(false);
+  // For a video alert: the camera and its recording, which runs during the countdown and is sent when it ends.
+  const camera = useRef<CameraView>(null);
+  const clipRecording = useRef<Promise<{ uri: string } | undefined> | null>(null);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraAllowed, askCamera] = useCameraPermissions();
+  const [micAllowed, askMicrophone] = useMicrophonePermissions();
+  const clipCancelled = useRef(false); // set when the child cancels, so a finished recording is not sent
+
   const fire = async () => {
     const currentAlarm = alarmStore.get();
     const voice = currentAlarm?.voice ? await stopRecording(recorder) : null;
+    // Stopping the camera makes the recording finish; it is read and sent on its own in the effect below.
+    if (currentAlarm?.video)
+      try {
+        camera.current?.stopRecording();
+      } catch {
+        /* nothing was recording */
+      }
     setRecording(false);
     await fireAlarm();
     if (currentAlarm && voice) sendVoice(currentAlarm.id, voice).then(reload);
@@ -110,6 +112,57 @@ export function ChildAlarm({
       isActive = false;
     };
   }, [alarm]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A video alert needs the camera and the microphone. Ask as soon as the countdown starts, and begin fresh.
+  useEffect(() => {
+    if (alarm?.video) {
+      clipRecording.current = null;
+      clipCancelled.current = false;
+      setCameraReady(false);
+      askCamera();
+      askMicrophone();
+    }
+  }, [alarm?.video]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Record as soon as the camera is ready. When the recording finishes (on "Send now", the countdown, or the
+  // length cap), it is read and sent here on its own — it does not wait on anything else. The child is told
+  // plainly whether it went, so a problem is never silent.
+  useEffect(() => {
+    if (!(alarm?.video && cameraReady && camera.current) || clipRecording.current) return;
+    const sosId = alarm.id;
+    const promise = camera.current.recordAsync({ maxDuration: 11, maxFileSize: 4_000_000 }).catch((error) => {
+      console.warn('record video', error);
+      return undefined;
+    });
+    clipRecording.current = promise;
+    setRecording(true);
+    (async () => {
+      const recorded = await promise;
+      if (clipCancelled.current) return;
+      const clip = recorded?.uri ? await readClip(recorded.uri) : null;
+      if (!clip) {
+        Alert.alert(
+          'Khairiyat',
+          translate(
+            'The video could not be recorded. Please allow the camera and microphone, then try again.',
+            'ویڈیو ریکارڈ نہیں ہوئی۔ کیمرا اور مائیک کی اجازت دیں، پھر دوبارہ کریں۔',
+            'Video record nahi hui. Camera aur mic ki ijazat dein, phir dobara karein.',
+          ),
+        );
+        return;
+      }
+      const result = await sendVideoMessage(sosId, clip);
+      Alert.alert(
+        'Khairiyat',
+        result === 'ok'
+          ? translate(
+              'Video sent to your family.',
+              'ویڈیو گھر والوں کو بھیج دی۔',
+              'Video ghar walon ko bhej di.',
+            )
+          : translate('Video did not send: ', 'ویڈیو نہیں گئی: ', 'Video nahi gayi: ') + result,
+      );
+      reload();
+    })();
+  }, [alarm?.video, cameraReady]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!alarm) return;
     const tick = () => {
@@ -125,6 +178,97 @@ export function ChildAlarm({
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alarm]);
+  if (alarm && alarm.video)
+    return (
+      <View
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          left: 0,
+          right: 0,
+          backgroundColor: colors.black,
+          zIndex: 10,
+        }}
+      >
+        <StatusBar style="light" />
+        {cameraAllowed?.granted && micAllowed?.granted ? (
+          <CameraView
+            ref={camera}
+            style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }}
+            facing="back"
+            mode="video"
+            videoQuality="480p"
+            onCameraReady={() => setCameraReady(true)}
+          />
+        ) : (
+          <View
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: 0,
+              right: 0,
+              justifyContent: 'center',
+              padding: 30,
+            }}
+          >
+            <AppText size="big" center color={colors.white}>
+              {translate(
+                'Allow the camera and microphone to send a video.',
+                'ویڈیو بھیجنے کے لیے کیمرا اور مائیک کی اجازت دیں۔',
+                'Video bhejne ke liye camera aur mic ki ijazat dein.',
+              )}
+            </AppText>
+          </View>
+        )}
+        <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'space-between', padding: 24 }}>
+          <View style={{ alignItems: 'center', marginTop: 36 }}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: 'rgba(0,0,0,0.55)',
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: 20,
+              }}
+            >
+              <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.red }} />
+              <AppText size="small" bold color={colors.white}>
+                {translate(
+                  'Recording — your family will see this',
+                  'ویڈیو بن رہی ہے — گھر والوں کو جائے گی',
+                  'Video ban rahi hai — ghar walon ko jayegi',
+                )}
+              </AppText>
+            </View>
+          </View>
+          <View style={{ gap: 12 }}>
+            <AppText size="huge" style={[white, { fontSize: 88, lineHeight: 100 }]}>
+              {left}
+            </AppText>
+            <Button kind="white" label={translate('Send now', 'ابھی بھیجو', 'Abhi bhejo')} onPress={fire} />
+            <Button
+              kind="white"
+              label={translate('Cancel', 'کینسل کرو', 'Cancel karo')}
+              onPress={async () => {
+                clipCancelled.current = true;
+                try {
+                  camera.current?.stopRecording();
+                } catch {
+                  /* nothing was recording */
+                }
+                clipRecording.current = null;
+                setRecording(false);
+                await cancelAlarm();
+              }}
+            />
+          </View>
+        </ScrollView>
+      </View>
+    );
   if (alarm)
     return (
       <FullScreen>
@@ -194,7 +338,6 @@ export function ChildAlarm({
             'Ammi Abbu ki app mein alert internet aate hi jayega. Abhi call karein.',
           )}
         </AppText>
-        <Numbers />
         {contacts.length > 0 && !result.texted && (
           <Button
             kind="white"
@@ -223,7 +366,6 @@ export function ChildAlarm({
             )
           : translate('Alert sent', 'الرٹ چلا گیا', 'Alert chala gaya')}
       </AppText>
-      <Numbers />
       {contacts.slice(0, 2).map((contact) => (
         <Button
           key={contact.id}
@@ -264,6 +406,43 @@ export function ParentAlarm({
 }) {
   const name = child?.name ?? '';
   const address = useAddress(sos.lat !== null && sos.lng !== null ? { lat: sos.lat, lng: sos.lng } : null);
+  // The child's video clip, downloaded on demand and shown in a full-screen player.
+  const [videoFile, setVideoFile] = useState<string | null>(null);
+  const [loadingVideo, setLoadingVideo] = useState(false);
+  const player = useVideoPlayer(null, (created) => {
+    created.loop = false;
+  });
+  // expo-video needs the file loaded explicitly (on iOS the source does not update on its own). Load, then play.
+  useEffect(() => {
+    if (!videoFile) return;
+    let active = true;
+    player
+      .replaceAsync(videoFile)
+      .then(() => {
+        if (active) player.play();
+      })
+      .catch((error) => console.warn('play video', error));
+    return () => {
+      active = false;
+    };
+  }, [videoFile]); // eslint-disable-line react-hooks/exhaustive-deps
+  // If the player cannot play the clip (broken file, codec), say so instead of leaving a black screen.
+  useEffect(() => {
+    const listener = player.addListener(
+      'statusChange',
+      (event: { status: string; error?: { message: string } }) => {
+        if (event.status === 'error') {
+          Alert.alert(
+            'Khairiyat',
+            translate('The video could not be played: ', 'ویڈیو چل نہیں سکی: ', 'Video chal nahi saki: ') +
+              (event.error?.message ?? ''),
+          );
+          setVideoFile(null);
+        }
+      },
+    );
+    return () => listener.remove();
+  }, [player]); // eslint-disable-line react-hooks/exhaustive-deps
   // The siren goes on until someone touches the phone. Only then the spoken words can be heard.
   const sirenIsOn = useSyncExternalStore(sirenStore.sub, sirenStore.get);
   useEffect(() => leaveLockScreen, []);
@@ -325,6 +504,58 @@ export function ParentAlarm({
           onPress={() => playVoice(sos.id)}
         />
       )}
+      {!!sos.video_at && (
+        <Button
+          kind="white"
+          icon="video"
+          label={
+            loadingVideo
+              ? translate('Opening video…', 'ویڈیو کھل رہی ہے…', 'Video khul rahi hai…')
+              : translate(`Watch ${name}'s video`, `${name} کی ویڈیو دیکھیں`, `${name} ki video dekhein`)
+          }
+          onPress={async () => {
+            setLoadingVideo(true);
+            try {
+              const file = await getVideoFile(sos.id);
+              if (file) setVideoFile(file);
+              // video_at is set but the clip is not here yet: the child's upload is still on the way.
+              else
+                Alert.alert(
+                  'Khairiyat',
+                  translate(
+                    'The video is not ready yet. Please try again in a moment.',
+                    'ویڈیو ابھی تیار نہیں۔ تھوڑی دیر میں دوبارہ کریں۔',
+                    'Video abhi tayyar nahi. Thodi der mein dobara karein.',
+                  ),
+                );
+            } catch (error) {
+              Alert.alert(
+                'Khairiyat',
+                translate('Could not load the video: ', 'ویڈیو لوڈ نہیں ہوئی: ', 'Video load nahi hui: ') +
+                  String((error as { message?: string })?.message ?? error).slice(0, 80),
+              );
+            } finally {
+              setLoadingVideo(false);
+            }
+          }}
+        />
+      )}
+      <Modal visible={!!videoFile} animationType="fade" onRequestClose={() => setVideoFile(null)}>
+        <View style={{ flex: 1, backgroundColor: colors.black }}>
+          <VideoView style={{ flex: 1 }} player={player} contentFit="contain" nativeControls />
+          <Pressable
+            onPress={() => {
+              player.pause();
+              setVideoFile(null);
+            }}
+            style={{ padding: 18, alignItems: 'center', backgroundColor: colors.black }}
+          >
+            <AppText size="big" color={colors.white}>
+              {translate('Close', 'بند کریں', 'Band karein')}
+            </AppText>
+          </Pressable>
+        </View>
+      </Modal>
       {!!child?.phone && !sos.silent && (
         <Button
           kind="white"
@@ -348,7 +579,6 @@ export function ParentAlarm({
           }
         />
       )}
-      <Numbers />
       <Button
         kind="white"
         icon="chat"

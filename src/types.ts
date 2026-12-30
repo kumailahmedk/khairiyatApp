@@ -72,5 +72,6 @@ export type SosAlert = {
   fire_at: string;
   acked_by: string | null;
   voice_at?: string | null;
+  video_at?: string | null;
   silent?: boolean;
 };

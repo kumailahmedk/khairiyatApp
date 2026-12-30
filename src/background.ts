@@ -464,7 +464,14 @@ export async function registerBackground(role: Profile['role']) {
 }
 
 // ---------- SOS ----------
-export type Alarm = { id: string; kind: 'manual' | 'crash'; until: number; peak?: number; voice?: boolean };
+export type Alarm = {
+  id: string;
+  kind: 'manual' | 'crash';
+  until: number;
+  peak?: number;
+  voice?: boolean;
+  video?: boolean; // the phone records a short video clip during the countdown and sends it with the alert
+};
 let currentAlarmState: Alarm | null = null;
 const alarmListeners = new Set<() => void>();
 const setAlarm = (currentAlarm: Alarm | null) => {
@@ -481,9 +488,22 @@ export const alarmStore = {
   },
 };
 
-export async function startAlarm(kind: 'manual' | 'crash', seconds: number, peak?: number, voice = false) {
+export async function startAlarm(
+  kind: 'manual' | 'crash',
+  seconds: number,
+  peak?: number,
+  voice = false,
+  video = false,
+) {
   if (currentAlarmState) return;
-  const currentAlarm: Alarm = { id: randomUUID(), kind, until: Date.now() + seconds * 1000, peak, voice };
+  const currentAlarm: Alarm = {
+    id: randomUUID(),
+    kind,
+    until: Date.now() + seconds * 1000,
+    peak,
+    voice,
+    video,
+  };
   setAlarm(currentAlarm);
   const position = await Location.getLastKnownPositionAsync().catch(() => null);
   // Sent at once, so the server can finish the countdown if this phone cannot.
@@ -506,9 +526,9 @@ async function textEveryone(currentAlarm: Alarm): Promise<number> {
     : '';
   // The contacts are the parents' people, so the SMS uses the parent's language.
   const body = {
-    en: `${cache.name} needs help.${link} Police 15, Rescue 1122`,
-    ur: `${cache.name} کو مدد چاہیے۔${link} پولیس 15، ریسکیو 1122`,
-    ro: `${cache.name} ko madad chahiye.${link} Police 15, Rescue 1122`,
+    en: `${cache.name} needs help.${link}`,
+    ur: `${cache.name} کو مدد چاہیے۔${link}`,
+    ro: `${cache.name} ko madad chahiye.${link}`,
   }[cache.smsLang ?? 'en'];
   const done: string[] = [];
   for (const phone of cache.contacts) if (await simSms.send(phone, body).catch(() => false)) done.push(phone);

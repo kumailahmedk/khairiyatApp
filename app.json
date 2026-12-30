@@ -15,7 +15,6 @@
       },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSCameraUsageDescription": "Khairiyat uses the camera only when your child chooses to show you live video in an emergency. The camera never turns on from your side.",
         "LSApplicationQueriesSchemes": [
           "tel"
         ]
@@ -80,6 +79,13 @@
         }
       ],
       "expo-background-task",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Khairiyat uses the camera only when your child chooses to send a video in an emergency.",
+          "recordAudioAndroid": true
+        }
+      ],
       "./plugins/withMonitoringFlag.js",
       "./plugins/withFirebase.js"
     ],
