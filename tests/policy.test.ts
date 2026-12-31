@@ -16,10 +16,11 @@ import {
 
 const base = { trip: false, sos: false, locationOn: true, always: false, battery: 80, charging: false };
 test('no trip means no GPS', () => assert.equal(gpsPlan(base), null));
-test('always on: cheap between trips, cheaper when the battery is low', () => {
-  const p = gpsPlan({ ...base, always: true })!,
-    w = gpsPlan({ ...base, always: true, battery: 10 })!;
-  assert.deepEqual([p.accuracy, p.everySec, w.everySec], ['balanced', 300, 900]);
+test('no continuous GPS between trips (periodic heartbeat and on-demand take over)', () => {
+  // The old "always on" every-few-minutes tracking is gone, so the battery lasts; the half-hour heartbeat and
+  // the parent's on-demand request handle location between trips instead.
+  assert.equal(gpsPlan({ ...base, always: true }), null);
+  assert.equal(gpsPlan({ ...base, always: true, battery: 10 }), null);
   assert.equal(gpsPlan({ ...base, always: true, locationOn: false }), null);
 });
 test('knows the saved place', () => {

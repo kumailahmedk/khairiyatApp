@@ -12,12 +12,23 @@ export async function readClip(uri: string): Promise<string | null> {
   });
 }
 
-/** Sends the clip, with several tries so a weak network does not lose it. Returns 'ok', or a short reason. */
-export async function sendVideoMessage(sosId: string, base64: string): Promise<string> {
+/** A size in bytes shown as KB or MB, e.g. "1.4 MB". Empty string when the size is missing, so nothing bad shows. */
+export function fileSize(bytes: number | null | undefined): string {
+  if (!Number.isFinite(bytes as number) || (bytes as number) <= 0) return '';
+  if ((bytes as number) >= 1024 * 1024) return ((bytes as number) / (1024 * 1024)).toFixed(1) + ' MB';
+  return Math.max(1, Math.round((bytes as number) / 1024)) + ' KB';
+}
+
+/** Sends the clip (and its small thumbnail), with several tries. Returns 'ok', or a short reason. */
+export async function sendVideoMessage(
+  sosId: string,
+  base64: string,
+  thumb?: string | null,
+): Promise<string> {
   let reason = 'unknown';
   for (let index = 0; index < 8; index++) {
     try {
-      await rpc('video_add', { p_id: sosId, p_data: base64 });
+      await rpc('video_add', { p_id: sosId, p_data: base64, p_thumb: thumb ?? null });
       return 'ok';
     } catch (error) {
       reason = String((error as { message?: string })?.message ?? error).slice(0, 80);

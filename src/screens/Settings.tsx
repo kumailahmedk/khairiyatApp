@@ -108,19 +108,11 @@ export function Settings({ start, me, data, reload, childId, setChildId }: Setti
           <>
             <ListItem
               title={translate('Location', 'لوکیشن', 'Location')}
-              subtitle={
-                controls.location_always !== false
-                  ? translate(
-                      'Your parents can see it at any time',
-                      'امی ابو کسی بھی وقت دیکھ سکتے ہیں',
-                      'Ammi Abbu kisi bhi waqt dekh sakte hain',
-                    )
-                  : translate(
-                      'On trips and when your parents ask',
-                      'سفر میں اور پوچھنے پر',
-                      'Safar mein aur poochne par',
-                    )
-              }
+              subtitle={translate(
+                'Every half hour, and the moment your parents ask',
+                'ہر آدھے گھنٹے، اور جب امی ابو پوچھیں',
+                'Har aadhे ghante, aur jab Ammi Abbu poochein',
+              )}
               right={<AppText bold>{onOff(controls.location_on)}</AppText>}
             />
             <ListItem

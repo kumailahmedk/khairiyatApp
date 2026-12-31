@@ -48,13 +48,21 @@ test('checks and sender are separate, and the sender waits for its secrets', asy
     'RAN:001 002 003:END',
     'RAN:001 002 003:END',
     'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
+    'RAN:001 002 003:END',
   ]);
   await db.exec('grant update on controls to authenticated'); // an unfinished or changed 001 must stop the setup
   assert.match(await ran(), /999/);
   const jobs = (await db.query<any>('select * from cron.job order by jobname')).rows;
   assert.deepEqual(
     jobs.map((j) => j.command),
-    ['select public.run_checks()', 'select public.check_outings()', 'select public.kick_push()'],
+    [
+      'select public.run_checks()',
+      'select public.check_outings()',
+      'select public.kick_push()',
+      'select public.clear_old_videos()',
+    ],
   );
 
   const calls = async () => (await db.query<any>('select * from net.calls')).rows;

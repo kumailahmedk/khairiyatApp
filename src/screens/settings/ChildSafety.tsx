@@ -54,25 +54,13 @@ export function ChildSafety({
       <Toggle
         title={translate('Location', 'لوکیشن', 'Location')}
         subtitle={translate(
-          `See where ${kid.name} is`,
-          `دیکھیں ${kid.name} کہاں ہے`,
-          `Dekhein ${kid.name} kahan hai`,
+          `See where ${kid.name} is — every half hour, and the moment you ask. Saves battery.`,
+          `دیکھیں ${kid.name} کہاں ہے — ہر آدھے گھنٹے اور پوچھنے پر۔ بیٹری بچتی ہے۔`,
+          `Dekhein ${kid.name} kahan hai — har aadhे ghante aur poochne par. Battery bachti hai.`,
         )}
         value={controls.location_on}
         onChange={(enabled) => save({ location_on: enabled })}
       />
-      {controls.location_on && (
-        <Toggle
-          title={translate('At any time', 'کسی بھی وقت', 'Kisi bhi waqt')}
-          subtitle={translate(
-            'Every 5 minutes. Off: only on trips and when you ask, which saves battery.',
-            'ہر 5 منٹ بعد۔ بند ہو تو صرف سفر میں اور پوچھنے پر، بیٹری بچتی ہے۔',
-            'Har 5 minute baad. Band ho to sirf safar mein aur poochne par, battery bachti hai.',
-          )}
-          value={controls.location_always !== false}
-          onChange={(enabled) => run(rpc('set_location_always', { p_child: kid.id, p_on: enabled }))}
-        />
-      )}
       <Toggle
         title={translate('Accident detection', 'حادثے کی پہچان', 'Accident detection')}
         subtitle={translate(

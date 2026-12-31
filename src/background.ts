@@ -377,8 +377,9 @@ export async function sync(): Promise<void> {
       trigger: Platform.OS === 'android' ? { channelId: 'urgent' } : null,
     });
   await sendBattery(permitted);
-  if (permitted && controls[0].location_on && controls[0].location_always !== false)
-    await sendPlace().catch((error) => console.warn('place', error));
+  // The half-hour heartbeat sends one position whenever location is on. This is the periodic sharing that takes
+  // the place of always-on tracking, so it no longer depends on the old "all the time" setting.
+  if (permitted && controls[0].location_on) await sendPlace().catch((error) => console.warn('place', error));
 }
 
 async function stopAll() {

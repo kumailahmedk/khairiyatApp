@@ -1,9 +1,11 @@
 import { getRecordingPermissionsAsync, useAudioRecorder } from 'expo-audio';
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import * as VideoThumbnails from 'expo-video-thumbnails';
+import * as Sharing from 'expo-sharing';
 import * as SMS from 'expo-sms';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Alert, Linking, Modal, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, View } from 'react-native';
 import {
   alarmStore,
   cancelAlarm,
@@ -82,6 +84,7 @@ export function ChildAlarm({
   const [cameraAllowed, askCamera] = useCameraPermissions();
   const [micAllowed, askMicrophone] = useMicrophonePermissions();
   const clipCancelled = useRef(false); // set when the child cancels, so a finished recording is not sent
+  const [uploadingVideo, setUploadingVideo] = useState(false); // shows "sending…" while the clip uploads
 
   const fire = async () => {
     const currentAlarm = alarmStore.get();
@@ -149,7 +152,18 @@ export function ChildAlarm({
         );
         return;
       }
-      const result = await sendVideoMessage(sosId, clip);
+      // A small picture of the first moment, so the parent's video list can show a thumbnail. If it fails, the
+      // clip is still sent without one.
+      setUploadingVideo(true);
+      let thumb: string | null = null;
+      try {
+        const shot = await VideoThumbnails.getThumbnailAsync(recorded!.uri, { time: 500, quality: 0.4 });
+        thumb = await readClip(shot.uri);
+      } catch (error) {
+        console.warn('thumbnail', error);
+      }
+      const result = await sendVideoMessage(sosId, clip, thumb);
+      setUploadingVideo(false);
       Alert.alert(
         'Khairiyat',
         result === 'ok'
@@ -178,6 +192,42 @@ export function ChildAlarm({
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alarm]);
+  // While the clip uploads (after the countdown), show a clear "sending" screen instead of a black blank.
+  if (uploadingVideo)
+    return (
+      <View
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          left: 0,
+          right: 0,
+          backgroundColor: colors.brand,
+          zIndex: 10,
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 18,
+          padding: 30,
+        }}
+      >
+        <StatusBar style="light" />
+        <ActivityIndicator size="large" color={colors.white} />
+        <AppText size="big" center color={colors.white}>
+          {translate(
+            'Sending your video…',
+            'آپ کی ویڈیو بھیجی جا رہی ہے…',
+            'Aap ki video bheji ja rahi hai…',
+          )}
+        </AppText>
+        <AppText size="small" center color={colors.white} style={{ opacity: 0.85 }}>
+          {translate(
+            'Please keep the app open until it is sent.',
+            'بھیجنے تک ایپ کھلی رکھیں۔',
+            'Bhejne tak app khuli rakhein.',
+          )}
+        </AppText>
+      </View>
+    );
   if (alarm && alarm.video)
     return (
       <View
@@ -543,17 +593,29 @@ export function ParentAlarm({
       <Modal visible={!!videoFile} animationType="fade" onRequestClose={() => setVideoFile(null)}>
         <View style={{ flex: 1, backgroundColor: colors.black }}>
           <VideoView style={{ flex: 1 }} player={player} contentFit="contain" nativeControls />
-          <Pressable
-            onPress={() => {
-              player.pause();
-              setVideoFile(null);
-            }}
-            style={{ padding: 18, alignItems: 'center', backgroundColor: colors.black }}
-          >
-            <AppText size="big" color={colors.white}>
-              {translate('Close', 'بند کریں', 'Band karein')}
-            </AppText>
-          </Pressable>
+          <View style={{ flexDirection: 'row', backgroundColor: colors.black }}>
+            <Pressable
+              onPress={async () => {
+                if (videoFile && (await Sharing.isAvailableAsync())) await Sharing.shareAsync(videoFile);
+              }}
+              style={{ flex: 1, padding: 18, alignItems: 'center' }}
+            >
+              <AppText size="big" color={colors.white}>
+                {translate('Save to phone', 'فون میں محفوظ کریں', 'Phone mein save karein')}
+              </AppText>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                player.pause();
+                setVideoFile(null);
+              }}
+              style={{ flex: 1, padding: 18, alignItems: 'center' }}
+            >
+              <AppText size="big" color={colors.white}>
+                {translate('Close', 'بند کریں', 'Band karein')}
+              </AppText>
+            </Pressable>
+          </View>
         </View>
       </Modal>
       {!!child?.phone && !sos.silent && (

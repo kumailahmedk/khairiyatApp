@@ -21,9 +21,10 @@ export function gpsPlan(input: PlanInput): GpsPlan | null {
   if (input.sos) return { accuracy: 'high', everySec: 10, meters: 0, batchSec: 0 };
   if (!input.locationOn) return null;
   const weak = !input.charging && input.battery <= 20;
-  // Between trips a rough position (Wi-Fi and mobile network) every few minutes is enough and costs little.
-  if (!input.trip)
-    return input.always ? { accuracy: 'balanced', everySec: weak ? 900 : 300, meters: 0, batchSec: 0 } : null;
+  // On ordinary days the GPS is not kept running at all — that is what drained the battery. The position is sent
+  // every half hour by the background heartbeat, and at once whenever a parent asks for it. Continuous tracking
+  // runs only during an active trip or an emergency.
+  if (!input.trip) return null;
   return weak
     ? { accuracy: 'low', everySec: 180, meters: 200, batchSec: 360 }
     : { accuracy: 'balanced', everySec: 45, meters: 75, batchSec: 120 };

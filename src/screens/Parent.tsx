@@ -15,6 +15,7 @@ import { timeAgo, openInMaps, backBy, whereText } from './parent/locationText';
 import { NewMessageCard } from './parent/NewMessageCard';
 import { KidCard } from './parent/KidCard';
 import { childStatus } from './parent/childStatus';
+import { VideoHistory } from './parent/VideoHistory';
 
 /** For parents, and for a sibling or helper a parent has chosen (they get no settings here). */
 export function Parent({
@@ -44,6 +45,7 @@ export function Parent({
 }) {
   const isUrdu = useUrdu();
   const [found, setFound] = useState<Record<string, number>>({});
+  const [videosFor, setVideosFor] = useState<{ id: string; name: string } | null>(null);
   const [isAddingChild, setAddingChild] = useState(false);
   const kids = childrenOf(me, data);
   const isParent = me.role === 'parent';
@@ -264,6 +266,9 @@ export function Parent({
         subtitle={summary.subtitle}
         progress={trip ? tripProgress(trip.started_at, trip.eta, now) : undefined}
       />
+      {videosFor && (
+        <VideoHistory childId={videosFor.id} childName={videosFor.name} onClose={() => setVideosFor(null)} />
+      )}
       <View style={page}>
         {newMessageCards}
         {silentAlert && (
@@ -337,6 +342,16 @@ export function Parent({
           icon="phone"
           label={translate(`Call ${kid.name}`, `${kid.name} کو کال کریں`, `${kid.name} ko call karein`)}
           onPress={() => call(kid)}
+        />
+        <Button
+          kind="plain"
+          icon="video"
+          label={translate(
+            `${kid.name}'s past videos`,
+            `${kid.name} کی پرانی ویڈیوز`,
+            `${kid.name} ki purani videos`,
+          )}
+          onPress={() => setVideosFor({ id: kid.id, name: kid.name })}
         />
         {!outing && (
           <Button
